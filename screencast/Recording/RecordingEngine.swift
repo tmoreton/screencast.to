@@ -30,7 +30,10 @@ final class RecordingEngine: NSObject {
     private let log = Logger(subsystem: "to.screencast.app", category: "RecordingEngine")
 
     func start(options: RecordingOptions, zoomState: ZoomState) async throws {
-        guard case .idle = state else { return }
+        switch state {
+        case .idle, .failed: break
+        default: return
+        }
         state = .preparing
         do {
             let session = try await RecordingSession.makeAndStart(options: options, zoomState: zoomState)
@@ -75,18 +78,13 @@ final class RecordingEngine: NSObject {
         }
     }
 
-    /// Private working directory used while recording, before automatic saving.
-    nonisolated static func temporaryRecordingsDirectory() throws -> URL {
-        let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appendingPathComponent("Screencast", isDirectory: true)
-        if !fm.fileExists(atPath: dir.path) {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        }
-        return dir
+    func discard() async {
+        guard let session, state == .recording || state == .paused else { return }
+        state = .stopping
+        await session.discard()
+        self.session = nil
+        state = .idle
     }
-
-    // Do not delete working movies at launch: a finished recording can remain
-    // here if both saving and durable recovery failed. macOS manages temp files.
 }
 
 // MARK: - RecordingSession
@@ -102,7 +100,7 @@ private final class RecordingSession: NSObject, @unchecked Sendable {
     private let log = Logger(subsystem: "to.screencast.app", category: "RecordingSession")
 
     private var stream: SCStream?
-    private var writer: AVAssetWriter
+    private let writer: AVAssetWriter
     private let videoInput: AVAssetWriterInput
     private let pixelAdaptor: AVAssetWriterInputPixelBufferAdaptor
     private let audioInput: AVAssetWriterInput
@@ -121,6 +119,7 @@ private final class RecordingSession: NSObject, @unchecked Sendable {
     private let renderColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
     // Timeline state (outputQueue only).
+    private var acceptsSamples = true
     private var sessionStarted = false
     private var sessionStartPTS: CMTime = .zero
     private var totalPaused: CMTime = .zero
@@ -153,7 +152,7 @@ private final class RecordingSession: NSObject, @unchecked Sendable {
         self.videoHeight = height
         self.zoomState = zoomState
 
-        let dir = try RecordingEngine.temporaryRecordingsDirectory()
+        let dir = try RecordingLibrary(directory: RecordingLibrary.workingDirectory()).prepareDirectory()
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd 'at' h.mm.ss a"
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -234,20 +233,26 @@ private final class RecordingSession: NSObject, @unchecked Sendable {
         // bubble. The caller hides the main control window before start().
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let stream = SCStream(filter: filter, configuration: config, delegate: session)
-        try stream.addStreamOutput(session, type: .screen, sampleHandlerQueue: session.outputQueue)
-        if options.systemAudio {
-            try stream.addStreamOutput(session, type: .audio, sampleHandlerQueue: session.outputQueue)
-        }
-        if options.microphone.isOn {
-            try stream.addStreamOutput(session, type: .microphone, sampleHandlerQueue: session.outputQueue)
-        }
+        do {
+            try stream.addStreamOutput(session, type: .screen, sampleHandlerQueue: session.outputQueue)
+            if options.systemAudio {
+                try stream.addStreamOutput(session, type: .audio, sampleHandlerQueue: session.outputQueue)
+            }
+            if options.microphone.isOn {
+                try stream.addStreamOutput(session, type: .microphone, sampleHandlerQueue: session.outputQueue)
+            }
 
-        guard session.writer.startWriting() else {
-            throw RecordingError.writerFailed(session.writer.error?.localizedDescription ?? "startWriting failed")
+            guard session.writer.startWriting() else {
+                throw RecordingError.writerFailed(session.writer.error?.localizedDescription ?? "startWriting failed")
+            }
+            session.stream = stream
+            try await stream.startCapture()
+            try Task.checkCancellation()
+            return session
+        } catch {
+            await session.discard()
+            throw error
         }
-        try await stream.startCapture()
-        session.stream = stream
-        return session
     }
 
     func pause() {
@@ -271,20 +276,54 @@ private final class RecordingSession: NSObject, @unchecked Sendable {
     }
 
     func finish() async throws -> URL {
-        if let stream {
-            try? await stream.stopCapture()
+        let started = await stopCapturing()
+        guard started else {
+            discardOutput()
+            throw RecordingError.writerFailed("No capture samples were received.")
         }
-        // Barrier: let any in-flight sample append complete before finishing.
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            outputQueue.async { cont.resume() }
+        if writer.status == .writing {
+            for input in writer.inputs { input.markAsFinished() }
+            await writer.finishWriting()
         }
-        if videoInput.isReadyForMoreMediaData || writer.status == .writing { videoInput.markAsFinished() }
-        if audioInput.isReadyForMoreMediaData || writer.status == .writing { audioInput.markAsFinished() }
-        await writer.finishWriting()
         if writer.status == .completed {
             return outputURL
         }
-        throw RecordingError.writerFailed(writer.error?.localizedDescription ?? "finishWriting failed")
+        let reason = writer.error?.localizedDescription ?? "finishWriting failed"
+        let fileSize = (try? outputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        if fileSize == 0 {
+            discardOutput()
+            throw RecordingError.writerFailed(reason)
+        }
+        throw RecordingError.writerFailed(reason + " Look in Temporary Recording Files for the unfinished movie.")
+    }
+
+    func discard() async {
+        _ = await stopCapturing()
+        discardOutput()
+    }
+
+    private func stopCapturing() async -> Bool {
+        if let stream {
+            try? await stream.stopCapture()
+            self.stream = nil
+        }
+        return await withCheckedContinuation { continuation in
+            outputQueue.async {
+                self.acceptsSamples = false
+                continuation.resume(returning: self.sessionStarted)
+            }
+        }
+    }
+
+    private func discardOutput() {
+        if writer.status == .writing { writer.cancelWriting() }
+        do {
+            try FileManager.default.removeItem(at: outputURL)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            // The writer may already have removed its output.
+        } catch {
+            log.error("Could not discard recording work file: \(error.localizedDescription, privacy: .public)")
+        }
     }
 }
 
@@ -292,7 +331,7 @@ private final class RecordingSession: NSObject, @unchecked Sendable {
 
 extension RecordingSession: SCStreamOutput, SCStreamDelegate {
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard CMSampleBufferDataIsReady(sampleBuffer) else { return }
+        guard acceptsSamples, CMSampleBufferDataIsReady(sampleBuffer) else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard pts.isValid else { return }
         latestPTS = pts

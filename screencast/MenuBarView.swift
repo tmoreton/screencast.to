@@ -729,6 +729,23 @@ struct MenuBarView: View {
             }
             .buttonStyle(.plain)
             .help("Show Recordings in Finder · Movies/Screencast")
+            if !state.isBusy, !state.additionalRecordingStorage.isEmpty {
+                Menu {
+                    ForEach(state.additionalRecordingStorage) { storage in
+                        let size = ByteCountFormatter.string(fromByteCount: storage.bytes, countStyle: .file)
+                        Button("\(storage.folder.name) (\(size))") {
+                            state.openRecordingStorageFolder(storage.folder.directory)
+                        }
+                    }
+                } label: {
+                    Label("Storage", systemImage: "internaldrive")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Show other recording folders in Finder")
+            }
             Spacer()
             Button("Privacy") { state.openPrivacyPolicy() }
                 .buttonStyle(.plain)

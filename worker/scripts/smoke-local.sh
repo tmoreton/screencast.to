@@ -61,7 +61,6 @@ if [[ "$ready" != true ]]; then
 fi
 
 privacy_status="$(curl -sS -o /dev/null -w '%{http_code}' "$smoke_base_url/privacy")"
-support_status="$(curl -sS -o /dev/null -w '%{http_code}' "$smoke_base_url/support")"
 website_image_status="$(curl -sS -o /dev/null -w '%{http_code}' "$smoke_base_url/assets/website.png")"
 app_icon_status="$(curl -sS -o /dev/null -w '%{http_code}' "$smoke_base_url/assets/icon.png")"
 licenses_status="$(curl -sS -o "$smoke_tmp_dir/third-party-licenses.txt" -w '%{http_code}' \
@@ -80,7 +79,6 @@ oversized_status="$(node -e 'process.stdout.write(JSON.stringify({appTransaction
     "$smoke_base_url/entitlements/token")"
 
 expect_status privacy 308 "$privacy_status"
-expect_status support 308 "$support_status"
 expect_status website-image 200 "$website_image_status"
 expect_status app-icon 200 "$app_icon_status"
 expect_status licenses 200 "$licenses_status"
@@ -89,6 +87,17 @@ grep -Eqi '^referrer-policy: no-referrer' "$smoke_tmp_dir/viewer-headers.txt"
 expect_status sign 401 "$sign_status"
 expect_status entitlement 401 "$entitlement_status"
 expect_status oversized-entitlement 413 "$oversized_status"
+
+for support_page in support support.html; do
+  support_status="$(curl -sS -o "$smoke_tmp_dir/support.html" -w '%{http_code}' \
+    "$smoke_base_url/$support_page")"
+  expect_status "$support_page" 200 "$support_status"
+  grep -Fq 'href="https://screencast.to/support"' "$smoke_tmp_dir/support.html"
+  grep -Fq 'mailto:support@screencast.to' "$smoke_tmp_dir/support.html"
+done
+support_slash_status="$(curl -sS -L --max-redirs 2 -o /dev/null -w '%{http_code}' \
+  "$smoke_base_url/support/")"
+expect_status support/ 200 "$support_slash_status"
 
 for private_page in confirmation.html confirmation connect-sharing.html connect-sharing; do
   curl -sS -L -D "$smoke_tmp_dir/private-page-headers.txt" -o /dev/null \

@@ -54,10 +54,18 @@ enum UploadState: Equatable {
 @MainActor
 @Observable
 final class AppState {
+    struct RecordingStorage: Identifiable {
+        let folder: RecordingLibrary.StorageFolder
+        let bytes: Int64
+
+        var id: URL { folder.directory }
+    }
+
     var options = RecordingOptions()
     var phase: AppPhase = .idle
     /// Automatically saved and previously selected recording files, newest first.
     var recordings: [URL] = []
+    private(set) var additionalRecordingStorage: [RecordingStorage] = []
     /// Sticky error banner: set when a recording fails, cleared only when the
     /// user explicitly dismisses it (survives across phase changes).
     var lastError: String?
@@ -404,10 +412,11 @@ final class AppState {
     }
 
     private func unwindCancelledStart() async {
-        _ = try? await recorder.stop()
+        await recorder.discard()
         guard deferredStartCancellation else { return }
         deferredStartCancellation = false
         finishStartingRecording()
+        refreshRecordings()
         showIdleRegionOverlayIfNeeded()
     }
 
@@ -556,26 +565,30 @@ final class AppState {
 
         saveTask = Task { [weak self] in
             guard let self else { return }
-            defer { self.saveTask = nil }
+            defer {
+                self.saveTask = nil
+                self.isStopping = false
+                self.phase = .idle
+                self.refreshRecordings()
+                self.showIdleRegionOverlayIfNeeded()
+            }
             do {
                 let temporaryURL = try await self.recorder.stop()
                 self.bubble.hide()
                 await self.saveFinishedRecording(temporaryURL)
-                self.isStopping = false
-                self.phase = .idle
-                self.showIdleRegionOverlayIfNeeded()
             } catch {
                 self.bubble.hide()
-                self.isStopping = false
                 self.lastError = error.localizedDescription
-                self.phase = .idle
-                self.showIdleRegionOverlayIfNeeded()
             }
         }
     }
 
-    /// Normal Quit waits for the writer and any cross-volume save to finish.
-    func waitForPendingSave() async {
+    func finishRecordingBeforeQuitting() async {
+        if isStarting {
+            cancelStartingRecording()
+        } else if isActive {
+            stopRecording()
+        }
         if let saveTask {
             await saveTask.value
         } else if let startTask {
@@ -612,14 +625,22 @@ final class AppState {
     /// Discover the library again after relaunch and reflect files moved or
     /// deleted in Finder. Preserve legacy recordings in user-selected locations.
     func refreshRecordings() {
+        guard !isBusy else { return }
         var candidates = recordings
         if let directory = try? RecordingLibrary.moviesDirectory(),
            let saved = try? RecordingLibrary(directory: directory).recentRecordings(limit: Self.maximumRecentRecordings) {
             candidates.append(contentsOf: saved)
         }
-        if let directory = try? RecordingLibrary.recoveryDirectory(),
-           let recovered = try? RecordingLibrary(directory: directory).recentRecordings(limit: Self.maximumRecentRecordings) {
-            candidates.append(contentsOf: recovered)
+        let workingDirectory = RecordingLibrary.workingDirectory()
+        additionalRecordingStorage = RecordingLibrary.additionalStorageFolders().compactMap { folder in
+            guard let files = try? RecordingLibrary(directory: folder.directory).recentRecordings(limit: .max),
+                  !files.isEmpty else { return nil }
+            // Working files can be incomplete. Expose their folder for recovery
+            // without treating every interrupted capture as a finished movie.
+            if folder.directory != workingDirectory {
+                candidates.append(contentsOf: files.prefix(Self.maximumRecentRecordings))
+            }
+            return RecordingStorage(folder: folder, bytes: RecordingLibrary.allocatedSize(of: files))
         }
         var seen: Set<URL> = []
         let existing = candidates.filter { url in
@@ -1039,13 +1060,16 @@ final class AppState {
     func openRecordingsFolder() {
         do {
             let library = RecordingLibrary(directory: try RecordingLibrary.moviesDirectory())
-            let directory = try library.prepareDirectory()
-            dismissMenuPopover()
-            if !NSWorkspace.shared.open(directory) {
-                lastError = "Could not open Movies/Screencast in Finder."
-            }
+            openRecordingStorageFolder(try library.prepareDirectory())
         } catch {
             lastError = "Could not open Movies/Screencast: \(error.localizedDescription)"
+        }
+    }
+
+    func openRecordingStorageFolder(_ directory: URL) {
+        dismissMenuPopover()
+        if !NSWorkspace.shared.open(directory) {
+            lastError = "Could not open \(directory.lastPathComponent) in Finder."
         }
     }
 

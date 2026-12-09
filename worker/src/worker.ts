@@ -91,8 +91,10 @@ export default {
       if (isRead && url.pathname === "/privacy") {
         return new Response(null, { status: 308, headers: { Location: "/policies/#privacy" } });
       }
-      if (isRead && url.pathname === "/support") {
-        return new Response(null, { status: 308, headers: { Location: "/support.html" } });
+      if (isRead && url.pathname === "/support.html") {
+        // Serve the legacy URL directly for browsers that cached the old redirect.
+        url.pathname = "/support";
+        request = new Request(url, request);
       }
       if (isRead && ["/confirmation.html", "/confirmation"].includes(url.pathname) && url.searchParams.has("session_id")) {
         url.pathname = "/api/complete";
