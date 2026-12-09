@@ -4,6 +4,11 @@ import Foundation
 /// Finished recordings live outside the temporary capture directory so they
 /// survive restarts. Saving never replaces a movie that is already there.
 nonisolated struct RecordingLibrary {
+    struct StorageFolder {
+        let name: String
+        let directory: URL
+    }
+
     let directory: URL
 
     init(directory: URL) {
@@ -26,6 +31,27 @@ nonisolated struct RecordingLibrary {
             .appendingPathComponent("Screencast", isDirectory: true)
             .appendingPathComponent("Recovered Recordings", isDirectory: true)
             .standardizedFileURL
+    }
+
+    static func workingDirectory(fileManager: FileManager = .default) -> URL {
+        fileManager.temporaryDirectory.appendingPathComponent("Screencast", isDirectory: true).standardizedFileURL
+    }
+
+    static func additionalStorageFolders(fileManager: FileManager = .default) -> [StorageFolder] {
+        var folders: [StorageFolder] = []
+        if let recovery = try? recoveryDirectory(fileManager: fileManager) {
+            folders.append(StorageFolder(name: "Recovered Recordings", directory: recovery))
+            let older = recovery.deletingLastPathComponent().appendingPathComponent("Recordings", isDirectory: true)
+            folders.append(StorageFolder(name: "Older Recordings", directory: older))
+        }
+        if let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            folders.append(StorageFolder(name: "Cached Recordings",
+                                         directory: caches.appendingPathComponent("screencast", isDirectory: true)))
+            folders.append(StorageFolder(name: "NotLoom Recordings",
+                                         directory: caches.appendingPathComponent("notloom", isDirectory: true)))
+        }
+        folders.append(StorageFolder(name: "Temporary Recording Files", directory: workingDirectory(fileManager: fileManager)))
+        return folders
     }
 
     @discardableResult
@@ -63,7 +89,9 @@ nonisolated struct RecordingLibrary {
                 failure = renameExclusively(from: staging, to: destination)
             }
             if failure == 0 {
-                if stagedURL != nil { try fileManager.removeItem(at: temporaryURL) }
+                // The destination is already committed. An unlink failure must
+                // not cause a second save to the recovery folder.
+                if stagedURL != nil { try? fileManager.removeItem(at: temporaryURL) }
                 return destination
             }
             guard failure == EEXIST else {
@@ -106,6 +134,13 @@ nonisolated struct RecordingLibrary {
             if $0.modified != $1.modified { return $0.modified > $1.modified }
             return $0.url.path < $1.url.path
         }.prefix(limit).map(\.url)
+    }
+
+    static func allocatedSize(of recordings: [URL]) -> Int64 {
+        recordings.reduce(into: Int64(0)) { total, url in
+            let values = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .fileSizeKey])
+            total += Int64(values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? values?.fileSize ?? 0)
+        }
     }
 
     private func recordingBaseName(for temporaryURL: URL) -> String {

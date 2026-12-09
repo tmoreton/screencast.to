@@ -53,6 +53,17 @@ nonisolated struct RecordingLibraryChecks {
         try require(recovery.deletingLastPathComponent().deletingLastPathComponent()
                     == FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
                     "Recovery must stay outside automatically purged temporary storage.")
+        let working = RecordingLibrary.workingDirectory()
+        let folders = RecordingLibrary.additionalStorageFolders().map(\.directory)
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        try require(working == FileManager.default.temporaryDirectory.appendingPathComponent("Screencast", isDirectory: true).standardizedFileURL,
+                    "Working files from previous versions must stay discoverable in the same temporary directory.")
+        try require(folders == [recovery,
+                                recovery.deletingLastPathComponent().appendingPathComponent("Recordings", isDirectory: true),
+                                caches.appendingPathComponent("screencast", isDirectory: true),
+                                caches.appendingPathComponent("notloom", isDirectory: true),
+                                working],
+                    "Storage must expose current recovery, historical recording folders, and temporary captures.")
     }
 
     private static func checkOccupiedNames(in root: URL) throws {
@@ -169,6 +180,12 @@ nonisolated struct RecordingLibraryChecks {
         let found = try afterRestart.recentRecordings(limit: 20)
         try require(found.map(\.lastPathComponent) == ["a.MOV", "b.mov", "older.mov"],
                     "Discovery must sort newest first with stable ties, ignoring hidden files, subfolders, other extensions, and symlinks.")
+        let allocatedSizes = try found.map { url in
+            try url.resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize ?? 0
+        }
+        try require(allocatedSizes.allSatisfy { $0 > 0 }
+                    && RecordingLibrary.allocatedSize(of: found) == Int64(allocatedSizes.reduce(0, +)),
+                    "The storage menu must report the allocated space for all discovered recordings.")
         try require(try afterRestart.recentRecordings(limit: 1).map(\.lastPathComponent) == ["a.MOV"], "Discovery must honor its result limit.")
         try require(try afterRestart.recentRecordings(limit: 0).isEmpty, "A zero limit must return no files.")
         try require(try afterRestart.recentRecordings(limit: -1).isEmpty, "A negative limit must return no files.")
