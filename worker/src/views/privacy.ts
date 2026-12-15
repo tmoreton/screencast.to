@@ -215,7 +215,8 @@ ${THEME_SCRIPT}
   <h2>What the service processes</h2>
   <ul>
     <li><strong>An optional uploaded recording.</strong> When you explicitly choose to share, the recording is sent to Cloudflare R2 and made available at a randomly generated link until deletion.</li>
-    <li><strong>Anonymous purchase proof for official sharing.</strong> The App Store build sends an Apple-signed AppTransaction proof so the service can confirm that the app is entitled to use the optional hosted sharing service. The raw proof and Apple transaction identifiers are used only during verification; the ${BRAND} service does not store or log them.</li>
+    <li><strong>Free website uploads.</strong> When you choose to upload a recording, website version 3.3.0 or later requests an anonymous token that expires in 15 minutes. Sharing requires no browser, account, or Keychain access. Versions 3.2.0 and 3.2.1 connect through the browser and save an encrypted sharing grant in Keychain.</li>
+    <li><strong>App Store purchase proof.</strong> The App Store build sends an Apple-signed AppTransaction proof so the service can confirm that the app is entitled to use the optional hosted sharing service. The service uses the proof and Apple transaction identifiers only during verification and does not store or log them.</li>
     <li><strong>Your network IP address for rate limiting.</strong> The upload and entitlement endpoints use it in a short-window rate limiter to reduce abuse. The ${BRAND} application does not add it to an account, analytics profile, or permanent database. Cloudflare may process network metadata as the infrastructure provider.</li>
     <li><strong>Support correspondence you choose to send.</strong> If you email support, the operator and email-delivery providers process your sender address, message, and any attachments only to answer the request, investigate abuse or security concerns, or remove a recording.</li>
   </ul>

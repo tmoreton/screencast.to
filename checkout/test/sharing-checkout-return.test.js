@@ -130,7 +130,7 @@ test('confirmation never offers connection continuity before verified paid statu
   }
 });
 
-test('missing or expired app context provides a clear cancel-and-reconnect fallback', async () => {
+test('missing or expired app context explains how to start sign-in again', async () => {
   for (const expired of [false, true]) {
     const sessionStorage = storage();
     if (expired) rememberPendingSharing({ sessionStorage }, context, Date.now() - maxAge - 1);
@@ -138,8 +138,8 @@ test('missing or expired app context provides a clear cancel-and-reconnect fallb
     await mountConfirmation(confirmation.document, confirmation.window, async () =>
       Response.json({ paid: true, mode: 'live' })).ready;
     assert.equal(confirmation.nodes['continue-sharing'].hidden, true);
-    assert.match(confirmation.nodes['sharing-next-steps'].textContent, /close or cancel any connection window/);
-    assert.match(confirmation.nodes['sharing-next-steps'].textContent, /choose Connect purchase/);
+    assert.match(confirmation.nodes['sharing-next-steps'].textContent, /close or cancel any sign-in window/);
+    assert.match(confirmation.nodes['sharing-next-steps'].textContent, /choose Sign in from the Screencast menu/);
   }
 });
 

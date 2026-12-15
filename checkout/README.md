@@ -15,9 +15,8 @@ npm run build
 npm start
 ```
 
-The local preview serves a deliberately disabled `/api/config` response. It
-cannot create purchases, read private releases, or use production credentials.
-For end-to-end API testing, build the site and run the Worker instead:
+The static preview has no access to the release bucket. To test downloads,
+build the site and run the Worker with a local release in R2:
 
 ```sh
 npm run build
@@ -29,19 +28,20 @@ packages that directory as Cloudflare static assets.
 
 ## Production flow
 
-The Worker owns every server-side step:
+The homepage links directly to `/api/download`. The Worker reads
+`releases/current.json` from the private release bucket and streams the
+current Mac installer for free. The link works without JavaScript, cookies,
+or a Stripe session. Older checkout forms redirect to the download section.
 
-1. `/api/checkout` creates an allowlisted one-time Stripe Checkout session.
-2. `/api/complete` stores the session reference in a secure, host-only,
-   HttpOnly cookie.
-3. `/api/status` revalidates the product, price, quantity, mode, and payment.
-4. `/api/download` streams the current DMG from a private R2 bucket only after
-   successful verification.
-5. `/api/appcast` and `/api/update/<file>` deliver token-gated Sparkle updates to
-   official standalone builds.
+Starting in website version 3.3.0, the Mac app requests an anonymous
+15-minute token from `POST /api/sharing/anonymous` when the user chooses
+to upload a recording. This requires no browser or Keychain access.
+Versions 3.2.0 and 3.2.1 still use `/connect-sharing.html` to return a
+single-use code to the requesting Mac. The confirmation page still offers
+the same installer to visitors following past orders.
 
-The Mac App Store build does not use these update routes; Apple supplies its
-downloads and updates.
+Official standalone builds use `/api/appcast` and `/api/update/<file>` for
+token-gated Sparkle updates. Apple handles Mac App Store updates.
 
 ## Private release publishing
 

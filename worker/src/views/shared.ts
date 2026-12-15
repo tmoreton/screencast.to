@@ -4,7 +4,7 @@
 export const BRAND = "Screencast.to";
 export const GITHUB_URL = "https://github.com/tmoreton/screencast.to";
 export const OG_IMAGE_URL = "https://screencast.to/assets/website.png";
-export const PRIVACY_UPDATED = "2026-09-11";
+export const PRIVACY_UPDATED = "2026-12-14";
 export const SUPPORT_EMAIL = "support@screencast.to";
 
 export const THEME_SCRIPT = `

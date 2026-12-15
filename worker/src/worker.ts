@@ -91,8 +91,10 @@ export default {
       if (isRead && url.pathname === "/privacy") {
         return new Response(null, { status: 308, headers: { Location: "/policies/#privacy" } });
       }
-      if (isRead && url.pathname === "/support") {
-        return new Response(null, { status: 308, headers: { Location: "/support.html" } });
+      if (isRead && url.pathname === "/support.html") {
+        // Serve the legacy URL directly for browsers that cached the old redirect.
+        url.pathname = "/support";
+        request = new Request(url, request);
       }
       if (isRead && ["/confirmation.html", "/confirmation"].includes(url.pathname) && url.searchParams.has("session_id")) {
         url.pathname = "/api/complete";
@@ -101,7 +103,7 @@ export default {
       if (isRead) {
         const asset = await env.ASSETS.fetch(request);
         const headers = new Headers(asset.headers);
-        headers.set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'");
+        headers.set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'");
         headers.set("Referrer-Policy", "no-referrer");
         headers.set("X-Content-Type-Options", "nosniff");
         headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");

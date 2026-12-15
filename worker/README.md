@@ -1,14 +1,14 @@
 # Screencast.to Cloudflare service
 
 This Cloudflare Worker is the single hosted service for the product website,
-Stripe checkout, private standalone releases, Sparkle updates, and optional
+free standalone downloads, Sparkle updates, and optional
 temporary recording links. Recording, audio capture, saving, playback, and
 local file access through Finder still happen in the Mac app.
 
 The production hostnames are:
 
-- `https://screencast.to` — Cloudflare-hosted marketing, Stripe checkout,
-  purchaser downloads, and Sparkle update delivery.
+- `https://screencast.to` — product site, free Mac downloads, website upload
+  tokens, and Sparkle updates.
 - `https://share.screencast.to` — entitlement, upload-signing, and viewer routes.
 - An R2 bucket custom domain — short-lived recording media. Do not use an
   `r2.dev` Public Development URL in production.
@@ -37,43 +37,43 @@ The Worker does not log or persist the raw JWS or decoded transaction. No
 Screencast account, email address, purchase database, or App Store private key
 is used by this App Store verification path.
 
-### Website purchases
+### Website uploads
 
-Official website builds connect a paid Stripe purchase once and store an opaque
-sharing credential in the Mac's Keychain. The browser's 30-day purchase cookie
-is a convenience for connecting; its expiry does not end sharing access on an
-already connected Mac.
+The public `/api/download` endpoint serves the current installer. The
+canonical service enables `FREE_WEBSITE_SHARING=true`. Starting in website
+version 3.3.0, uploads require no account, purchase, browser, or Keychain
+access.
 
-1. The app opens `/connect-sharing.html` with a random state and an S256 PKCE
-   challenge. `POST /api/sharing/authorize` verifies the browser's purchase
-   cookie against Stripe and issues a short-lived code bound to that challenge.
-2. `POST /api/sharing/exchange` verifies the state and PKCE verifier, consumes
-   the code atomically, and returns an encrypted website sharing credential
-   plus the same anonymous 15-minute upload token used by the App Store path.
-3. `POST /api/sharing/token` renews the upload token and sharing credential.
-   Every exchange and renewal rechecks the completed payment, correct product,
-   allowlisted price, quantity, mode, and underlying charge. Refunded, partially
-   refunded, or disputed charges are rejected. An already issued upload token
-   remains valid for at most 15 minutes.
-4. Buyers without a browser cookie can request recovery at
-   `POST /api/sharing/restore`. A matching paid purchase receives a short-lived
-   email link. The response does not disclose whether an address matched.
-   `POST /api/sharing/restore/complete` consumes the link and restores the
-   browser purchase cookie; it does not bypass the app's PKCE connection.
+1. When the user chooses Upload, the Mac sends `POST /api/sharing/anonymous`
+   with `Content-Type: application/json` and the empty object `{}`. This
+   public endpoint is enabled only in free mode. It returns `serviceToken`
+   and `expiresAt` for an anonymous 15-minute bearer token.
+2. The Mac sends the bearer token, recording size, and file extension to
+   `POST /sign`. Both endpoints have per-IP rate limits. The Worker verifies
+   the token and returns a size-bound R2 PUT URL for the `.mov` and a
+   temporary viewing link.
 
-Connection and recovery tickets live under the private release bucket's
-`sharing-auth/` prefix, expire after 15 minutes, and are consumed using a
-conditional R2 write. Expired tickets are removed as new tickets are created.
-The renewable sharing credential expires after one year, encrypts the purchase
-reference with a purpose-specific derived key, and grants no release-publishing
-or update-feed access. The signing secret and Stripe key remain server-side;
-the native email binding requires no separate mail-provider API key. The app
-never contains a shared website upload password.
+Website versions 3.2.0 and 3.2.1 retain the browser flow below. A free
+update skips it. Versions 3.1 and earlier require an update to share.
 
-`UPLOAD_AUTH_MODE=app-store` retains its existing configuration name and accepts
-the short-lived upload tokens issued by both official purchase-verification
-paths. Website recovery additionally requires the Cloudflare Email Service
-configuration below.
+1. The app opens `/connect-sharing.html` with random state and an S256
+   PKCE challenge. The user approves the connection. The same-origin
+   `POST /api/sharing/authorize` issues a single-use code bound to both
+   values. The ticket expires after 15 minutes.
+2. `POST /api/sharing/exchange` checks the state and verifier, consumes
+   the ticket with an atomic conditional write in R2, and returns an
+   encrypted grant plus a 15-minute upload token.
+3. `POST /api/sharing/token` renews the Keychain grant and upload token.
+   Valid grants issued for past live purchases migrate to free grants
+   without retaining a purchase reference. The grant expires after a year
+   without renewal. Expired grants require a new browser connection.
+4. The Mac sends the short-lived upload token to `POST /sign` as above.
+
+The configuration name `UPLOAD_AUTH_MODE=app-store` covers both StoreKit
+and website service tokens. Free mode disables email recovery. With the
+free flag off, the legacy website connection checks a verified Stripe order
+and can send a recovery email. Free grants cannot be used in that mode.
+Neither setting enables new purchases.
 
 Complete license texts for application dependencies and the runtime shim
 observed in Wrangler's production bundle are imported as a deployed text module
@@ -86,9 +86,8 @@ a distinct Worker name and routes, change `UPLOAD_AUTH_MODE` to `self-hosted`,
 and configure a private `SELF_HOSTED_UPLOAD_TOKEN`; then build a local app with
 matching `SELF_HOSTED_WORKER_BASE_URL` and `SELF_HOSTED_UPLOAD_TOKEN` values.
 That static token protects only the developer's infrastructure. The canonical
-configuration accepts only server-issued tokens for verified App Store or
-website purchases, and `deploy.sh` refuses to install the self-hosted bypass
-token.
+configuration requires server-issued tokens at `/sign`, and `deploy.sh`
+refuses to install the self-hosted bypass token.
 
 ## Setup
 
@@ -134,6 +133,7 @@ silently drift.
 
 ### Website purchase recovery email
 
+This section applies only to legacy purchase verification with free sharing disabled.
 Recovery uses Cloudflare Email Service's outbound **Email Sending** feature
 through a native Worker binding. It sends only the transactional message
 requested by the buyer and creates no newsletter or marketing subscription.
@@ -183,15 +183,15 @@ the deployed binding itself needs no embedded API token.
 The Stripe credential must also permit the website connection flow to read
 Customers, Checkout Sessions, Payment Intents, and Charges. The last two are
 needed to reject refunded or disputed purchases rather than relying on the
-Checkout session's historical paid flag alone. Existing checkout creation and
-price/product verification permissions remain necessary.
+Checkout session's historical paid flag alone. The Worker no longer creates
+new Stripe Checkout sessions.
 
 An operator can separately issue a complimentary Checkout order using a 100%
 discount on the normal Screencast price. The optional Worker secret
 `STRIPE_COMPLIMENTARY_COUPON_ID` recognizes one exact Stripe coupon; leave it
 unset to disable complimentary orders. Limit redemptions and apply the private
-coupon server-side only to the intended product and buyer. Public
-checkout does not accept coupon input. The completed order must have no
+coupon server-side only to the intended product and buyer. The completed
+order must have no
 PaymentIntent, no amount due, and exactly that coupon discounting the entire
 positive subtotal. Stripe can report a completed $0 order as `paid`. Charged
 orders still require a settled, unrefunded charge for
@@ -257,10 +257,10 @@ verification also requires a real App Store Connect app record and numeric app
 ID. Apple-signed Sandbox proofs support TestFlight and App Review. Focused tests
 cover token lifetime, anonymous token contents, authorization, maximum-size
 rejection, and signed `Content-Length` behavior.
-Website sharing tests also cover purchase/refund checks, PKCE and ticket
-redemption, credential renewal, and recovery. `tests/email.test.ts` verifies the
-native binding request, enable gate, URL validation, and redaction with mocked
-delivery.
+Website sharing tests cover anonymous token issuance, rate limits, browser
+connections, PKCE and ticket redemption, existing grant migration, credential
+renewal, and legacy purchase checks. `tests/email.test.ts` verifies the native
+binding request, enable gate, URL validation, and redaction with mocked delivery.
 
 ## Static site
 
@@ -279,6 +279,6 @@ upload maximum is 1 GiB.
 
 The service depends on Cloudflare Workers, R2, and DNS/custom-domain service.
 App Store verification additionally uses Apple's certificate/StoreKit
-infrastructure; website purchase connection uses Stripe and recovery email uses
-Cloudflare Email Service. See `docs/ARCHITECTURE.md` for the complete production
+infrastructure. Free website sharing requires neither Stripe nor recovery
+email. See `docs/ARCHITECTURE.md` for the complete production
 topology and distribution boundaries.

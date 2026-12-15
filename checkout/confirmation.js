@@ -10,15 +10,15 @@ export function purchasePresentation(payload, httpStatus) {
     return {
       state: 'ready', test,
       message: test
-        ? 'Test payment confirmed. Your Mac download is ready; no real charge was made.'
-        : 'Payment confirmed. Your private Mac download is ready.',
+        ? 'Test purchase verified.'
+        : 'Purchase verified.',
     };
   }
   if (httpStatus === 202 && payload?.pending === true) {
     return { state: 'pending', test, message: 'Your payment is still being confirmed. We will check again shortly.' };
   }
   if ([400, 403, 404].includes(httpStatus)) {
-    return { state: 'invalid', test, message: 'We could not confirm this purchase. Return using the completed checkout or contact support.' };
+    return { state: 'invalid', test, message: 'Downloads and video sharing are now free. No previous order is required.' };
   }
   return { state: 'error', test, message: 'We could not check your payment right now. Please try again.' };
 }
@@ -27,7 +27,6 @@ export function mountConfirmation(document, window, request = window.fetch.bind(
   const status = document.getElementById('status');
   const ready = document.getElementById('ready');
   const help = document.getElementById('help');
-  const download = document.getElementById('download');
   const retry = document.getElementById('retry');
   const testBadge = document.getElementById('test-badge');
   const continueSharing = document.getElementById('continue-sharing');
@@ -47,18 +46,17 @@ export function mountConfirmation(document, window, request = window.fetch.bind(
     ready.hidden = true;
     retry.hidden = true;
     help.hidden = true;
-    download.removeAttribute('href');
     if (continueSharing) {
       continueSharing.hidden = true;
       continueSharing.removeAttribute('href');
     }
     if (!valid) {
-      status.textContent = 'No valid checkout session was found. Return here from a completed checkout.';
+      status.textContent = 'This purchase link is invalid.';
       help.hidden = false;
       return;
     }
     checking = true;
-    status.textContent = 'Checking your payment with Stripe…';
+    status.textContent = 'Checking your existing purchase…';
     try {
       const response = await request(`/api/status${sessionQuery}`, {
         cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(12000),
@@ -69,7 +67,6 @@ export function mountConfirmation(document, window, request = window.fetch.bind(
       status.textContent = result.message;
       testBadge.hidden = !result.test;
       if (result.state === 'ready') {
-        download.href = `/api/download${sessionQuery}`;
         ready.hidden = false;
         const connectionURL = pendingSharingURL(window);
         if (continueSharing && connectionURL) {
@@ -78,8 +75,8 @@ export function mountConfirmation(document, window, request = window.fetch.bind(
         }
         if (sharingNextSteps) {
           sharingNextSteps.textContent = connectionURL
-            ? 'Your purchase is verified. Continue connecting to finish the original sharing request. Recordings upload only when you choose Upload.'
-            : 'For optional cloud sharing, close or cancel any connection window that is still open, then choose Connect purchase in Screencast to start again. Connecting never uploads a recording.';
+            ? 'Your purchase is verified. Continue to sign in on this Mac. Recordings upload only when you choose Upload.'
+            : 'For optional cloud sharing, close or cancel any sign-in window that is still open, then choose Sign in from the Screencast menu. In earlier versions, choose Connect purchase. Recordings upload only when you choose Upload.';
         }
       } else if (result.state === 'pending' && ++attempts < 6) {
         timer = window.setTimeout(checkPurchase, Math.min(2000 * attempts, 8000));

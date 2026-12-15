@@ -8,7 +8,7 @@ const root = resolve(fileURLToPath(new URL('../', import.meta.url)));
 const port = Number(process.env.PORT || 4173);
 const host = '127.0.0.1';
 const publicPages = new Set([
-  'index.html', 'confirmation.html', 'confirmation.js', 'checkout.js',
+  'index.html', 'confirmation.html', 'confirmation.js',
   'connect-sharing.html', 'connect-sharing.js', 'sharing-pending.js',
   'styles.css', 'support.html', 'robots.txt', 'sitemap.xml',
   'bundle/index.html',
@@ -38,14 +38,15 @@ export const server = createServer(async (request, response) => {
       response.writeHead(302, { Location: '/policies/#privacy' });
       return response.end();
     }
-    if (url.pathname === '/support') {
-      response.writeHead(302, { Location: '/support.html' });
+    if (url.pathname === '/support/') {
+      response.writeHead(307, { Location: `/support${url.search}` });
       return response.end();
     }
     if (!['GET', 'HEAD'].includes(request.method)) return finish(response, 405, 'Method not allowed.');
     let pathname = decodeURIComponent(url.pathname).replace(/^\/+/, '');
     if (pathname.includes('\\') || pathname.split('/').some((part) => part === '..' || part === '.' || part.startsWith('.'))) return finish(response, 404, 'Not found.');
     if (!pathname) pathname = 'index.html';
+    if (pathname === 'support') pathname = 'support.html';
     if (pathname === 'bundle' || pathname === 'bundle/') pathname = 'bundle/index.html';
     if (pathname === 'policies' || pathname === 'policies/') pathname = 'policies/index.html';
     const filename = resolve(root, pathname);
@@ -67,4 +68,4 @@ export const server = createServer(async (request, response) => {
     else response.destroy();
   }
 });
-server.listen(port, host, () => console.log(`Screencast.to checkout: http://${host}:${port}`));
+server.listen(port, host, () => console.log(`Screencast.to website: http://${host}:${port}`));

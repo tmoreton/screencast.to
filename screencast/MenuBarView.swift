@@ -38,10 +38,6 @@ struct MenuBarView: View {
             }
 
             Divider()
-            if UploadConfig.sharingMode == .website, UploadConfig.isUploadConfigured {
-                websiteSharingRow
-                Divider()
-            }
             footer
         }
         .frame(width: 320)
@@ -628,9 +624,8 @@ struct MenuBarView: View {
                 Button { state.uploadRecording(url) } label: {
                     Image(systemName: "icloud.and.arrow.up")
                 }
-                .help(UploadConfig.sharingMode == .website && !state.websiteSharing.isConnected
-                      ? "Connect your purchase, then upload & copy a temporary link"
-                      : "Upload & copy a temporary link")
+                .accessibilityLabel("Upload recording")
+                .help("Upload & copy a temporary link")
                 .buttonStyle(.borderless)
             } else {
                 Button { showingSharingUnavailable = true } label: {
@@ -646,7 +641,8 @@ struct MenuBarView: View {
                 .progressViewStyle(.circular)
                 .controlSize(.small)
                 .frame(width: 16, height: 16)
-                .help(state.websiteSharing.isConnecting ? "Connecting website sharing…" : "Uploading \(Int(progress * 100))%")
+                .accessibilityLabel("Uploading recording")
+                .help("Uploading \(Int(progress * 100))%")
         case .done(let link, let at):
             HStack(spacing: 2) {
                 Button { state.copyLink(link) } label: {
@@ -681,44 +677,6 @@ struct MenuBarView: View {
     }
 
     // MARK: - Footer
-
-    private var websiteSharingRow: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "icloud")
-                .foregroundStyle(.secondary)
-            Text("Cloud sharing")
-            Spacer()
-            if state.websiteSharing.isConnecting {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Connecting…")
-                    .foregroundStyle(.secondary)
-            } else if state.websiteSharing.isConnected {
-                Menu("Connected") {
-                    Button("Disconnect this Mac") { state.disconnectWebsiteSharing() }
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Forget the sharing connection stored in this Mac's Keychain.")
-            } else {
-                Button("Connect purchase") { state.connectWebsiteSharing() }
-                    .buttonStyle(.borderless)
-                    .help("Connect or purchase cloud sharing on Screencast.to in your browser.")
-            }
-        }
-        .font(.system(size: 11))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .disabled(state.isBusy || state.websiteSharing.isConnecting)
-        .alert("Cloud sharing", isPresented: Binding(
-            get: { state.sharingConnectionError != nil },
-            set: { if !$0 { state.sharingConnectionError = nil } }
-        )) {
-            Button("OK", role: .cancel) { state.sharingConnectionError = nil }
-        } message: {
-            Text(state.sharingConnectionError ?? "")
-        }
-    }
 
     private var footer: some View {
         HStack(spacing: 12) {

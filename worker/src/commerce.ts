@@ -54,7 +54,7 @@ function baseUrl(env: Env): URL | null {
     const value = new URL(env.CHECKOUT_BASE_URL);
     if (value.protocol === "https:" && value.pathname === "/" && !value.search && !value.hash &&
         !value.username && !value.password) return value;
-  } catch { /* Invalid configuration keeps checkout disabled. */ }
+  } catch { /* Invalid configuration disables website sharing. */ }
   return null;
 }
 
@@ -144,7 +144,7 @@ export function isComplimentarySession(session: Stripe.Checkout.Session | null, 
   return (typeof coupon === "string" ? coupon : coupon?.id) === configured;
 }
 
-function canDownloadPurchase(session: Stripe.Checkout.Session | null, env: Env): boolean {
+function isCompletedPurchase(session: Stripe.Checkout.Session | null, env: Env): boolean {
   return session?.status === "complete" &&
     ((session.payment_status === "paid" && session.amount_total !== 0) || isComplimentarySession(session, env));
 }
@@ -161,33 +161,14 @@ function tokenMatches(request: Request, expected: string | undefined): boolean {
   return difference === 0;
 }
 
-function objectResponse(object: R2ObjectBody, contentType: string, filename?: string): Response {
+function objectResponse(object: R2Object | R2ObjectBody, contentType: string, filename?: string): Response {
   const headers = new Headers({
     "Content-Type": contentType,
     "Content-Length": String(object.size),
     ETag: object.httpEtag,
   });
   if (filename) headers.set("Content-Disposition", `attachment; filename="${filename}"`);
-  return privateResponse(object.body, { status: 200, headers });
-}
-
-async function loadPrice(stripe: Stripe, env: Env, mode: "test" | "live") {
-  if (!/^price_[A-Za-z0-9]+$/.test(env.STRIPE_PRICE_ID || "")) return null;
-  const price = await stripe.prices.retrieve(env.STRIPE_PRICE_ID, { expand: ["product"] });
-  const product = typeof price.product === "string" || price.product.deleted ? null : price.product;
-  if (price.id !== env.STRIPE_PRICE_ID || !price.active || price.type !== "one_time" ||
-      price.billing_scheme !== "per_unit" || price.recurring || price.custom_unit_amount ||
-      price.transform_quantity || price.livemode !== (mode === "live") ||
-      !Number.isSafeInteger(price.unit_amount) || Number(price.unit_amount) <= 0 ||
-      !/^[a-z]{3}$/.test(price.currency || "") || !product?.active) return null;
-  const formatter = new Intl.NumberFormat("en-US", { style: "currency", currency: price.currency });
-  const decimals = ["isk", "ugx"].includes(price.currency)
-    ? 2 : (formatter.resolvedOptions().maximumFractionDigits ?? 2);
-  return {
-    amount: price.unit_amount,
-    currency: price.currency,
-    formatted: formatter.format(Number(price.unit_amount) / (10 ** decimals)),
-  };
+  return privateResponse("body" in object ? object.body : null, { status: 200, headers });
 }
 
 const uploadPolicies = [
@@ -253,8 +234,6 @@ export async function handleCommerce(request: Request, env: Env,
   dependencies: CommerceDependencies = {}): Promise<Response | null> {
   const url = new URL(request.url);
   if (!url.pathname.startsWith("/api/")) return null;
-  const mode = stripeMode(env);
-  const stripeFactory = dependencies.stripeFactory || stripeClient;
   const logger = dependencies.logger || console;
   const report = (message: string, error: unknown) =>
     logger.error(message, (error as { type?: string; name?: string })?.type ||
@@ -264,57 +243,32 @@ export async function handleCommerce(request: Request, env: Env,
     try { return await publishRelease(request, env); }
     catch (error) { report("Release upload failed:", error); return json({ error: "Release upload failed." }, 502); }
   }
+  // Older copies of the site may still check availability or submit a checkout form.
   if (url.pathname === "/api/config" && request.method === "GET") {
-    const body = { enabled: false, mode, price: null as Awaited<ReturnType<typeof loadPrice>>, downloadReady: false };
-    if (!mode || !baseUrl(env) || !/^price_[A-Za-z0-9]+$/.test(env.STRIPE_PRICE_ID || "")) return json(body);
-    try {
-      const [price, release] = await Promise.all([loadPrice(stripeFactory(env), env, mode), currentRelease(env)]);
-      body.price = price;
-      body.downloadReady = Boolean(release);
-      body.enabled = env.CHECKOUT_ENABLED === "true" && Boolean(price && release);
-      return json(body);
-    } catch (error) { report("Checkout configuration check failed:", error); return json(body, 503); }
+    const disabled = { enabled: false, mode: null, price: null, downloadReady: false };
+    try { return json({ ...disabled, downloadReady: Boolean(await currentRelease(env)) }); }
+    catch (error) { report("Release check failed:", error); return json(disabled, 503); }
   }
   if (url.pathname === "/api/checkout" && request.method === "POST") {
-    const site = baseUrl(env);
-    if (!mode || !site || env.CHECKOUT_ENABLED !== "true") return privateResponse("Checkout is not ready.", { status: 503 });
-    const origin = request.headers.get("Origin");
-    const fetchSite = request.headers.get("Sec-Fetch-Site");
-    if ((origin && origin !== site.origin) || (fetchSite && !["same-origin", "none"].includes(fetchSite))) {
-      return privateResponse("Cross-site checkout is not allowed.", { status: 403 });
-    }
-    try {
-      const stripe = stripeFactory(env);
-      const [price, release] = await Promise.all([loadPrice(stripe, env, mode), currentRelease(env)]);
-      if (!price || !release) return privateResponse("Checkout is not ready.", { status: 503 });
-      const session = await stripe.checkout.sessions.create({
-        mode: "payment", line_items: [{ price: env.STRIPE_PRICE_ID, quantity: 1 }],
-        managed_payments: { enabled: false },
-        customer_creation: "always",
-        submit_type: "pay",
-        branding_settings: {
-          background_color: "#f5f0e6",
-          border_style: "rectangular",
-          button_color: "#f0444d",
-          display_name: "Screencast.to",
-          font_family: "inter",
-          icon: { type: "url", url: new URL("/assets/icon.png", site).href },
-        },
-        custom_text: {
-          submit: { message: "One payment. No subscription. Includes signed updates for this edition." },
-          after_submit: { message: "After payment, you'll return to Screencast.to for your private Mac download." },
-        },
-        payment_intent_data: { description: "Screencast.to for Mac" },
-        success_url: new URL("/api/complete?session_id={CHECKOUT_SESSION_ID}", site).href,
-        cancel_url: new URL("/?checkout=cancelled", site).href,
-        metadata: { product: PRODUCT },
-      });
-      const target = new URL(session.url || "");
-      if (target.protocol !== "https:" || target.hostname !== "checkout.stripe.com" ||
-          target.username || target.password || (target.port && target.port !== "443")) throw new Error("invalid redirect");
-      return privateResponse(null, { status: 303, headers: { Location: target.href } });
-    } catch (error) { report("Checkout session creation failed:", error); return privateResponse("Checkout is temporarily unavailable.", { status: 502 }); }
+    return privateResponse(null, { status: 303, headers: { Location: "/#download" } });
   }
+  if (url.pathname === "/api/download" && (request.method === "GET" || request.method === "HEAD")) {
+    try {
+      const release = await currentRelease(env);
+      if (!release) return privateResponse("The download is not ready.", { status: 503 });
+      const object = request.method === "HEAD"
+        ? await env.RELEASES.head(release.pathname)
+        : await env.RELEASES.get(release.pathname);
+      if (!object || object.size !== release.size || object.customMetadata?.sha256 !== release.sha256) {
+        return privateResponse("The download is not ready.", { status: 503 });
+      }
+      return objectResponse(object, "application/x-apple-diskimage", release.pathname.slice("releases/".length));
+    } catch (error) { report("Download failed:", error); return privateResponse("The download is temporarily unavailable.", { status: 502 }); }
+  }
+
+  // Keep existing purchase links and sharing sign-in working independently of downloads.
+  const mode = stripeMode(env);
+  const stripeFactory = dependencies.stripeFactory || stripeClient;
   if (url.pathname === "/api/complete" && request.method === "GET") {
     if (!mode || !url.searchParams.has("session_id")) return privateResponse("Purchase link could not be verified.", { status: 403 });
     const session = requestedSession(request, mode);
@@ -328,7 +282,7 @@ export async function handleCommerce(request: Request, env: Env,
     try {
       const allowed = priceIds(env);
       const session = await loadSession(stripeFactory(env), requestedSession(request, mode), allowed, mode);
-      if (canDownloadPurchase(session, env)) {
+      if (isCompletedPurchase(session, env)) {
         return json({ paid: true, pending: false, mode });
       }
       if (session && (session.status === "open" || (session.status === "complete" && session.payment_status === "unpaid"))) {
@@ -336,21 +290,6 @@ export async function handleCommerce(request: Request, env: Env,
       }
       return json(denied, 403);
     } catch (error) { report("Purchase status check failed:", error); return json(denied, 502); }
-  }
-  if (url.pathname === "/api/download" && request.method === "GET") {
-    if (!mode || priceIds(env).size === 0) return privateResponse("The download is not ready.", { status: 503 });
-    try {
-      const [session, release] = await Promise.all([
-        loadSession(stripeFactory(env), requestedSession(request, mode), priceIds(env), mode), currentRelease(env),
-      ]);
-      if (!canDownloadPurchase(session, env)) {
-        return privateResponse("Purchase could not be verified.", { status: 403 });
-      }
-      if (!release) return privateResponse("The download is not ready.", { status: 503 });
-      const object = await env.RELEASES.get(release.pathname);
-      return object ? objectResponse(object, "application/x-apple-diskimage", release.pathname.slice("releases/".length)) :
-        privateResponse("The download is not ready.", { status: 503 });
-    } catch (error) { report("Private download failed:", error); return privateResponse("The download is temporarily unavailable.", { status: 502 }); }
   }
   if (url.pathname === "/api/appcast" && request.method === "GET") {
     if (!tokenMatches(request, env.SPARKLE_UPDATE_TOKEN)) return privateResponse("Update authorization required.", { status: 401 });

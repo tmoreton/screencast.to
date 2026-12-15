@@ -75,7 +75,7 @@ test('only the exact native callback with a matching state can become an app lin
   ]) assert.equal(sharingCallback(value, state), null);
 });
 
-test('verified purchasers explicitly connect, then explicitly open the app without uploading', async () => {
+test('verified purchasers continue signing in, then explicitly open the app without uploading', async () => {
   const h = harness(query, ({ path }) => path.endsWith('/status')
     ? verified() : Response.json({ callbackURL: callback }));
   await h.sharing.ready;
@@ -106,7 +106,7 @@ test('an unsafe callback or authorization failure never opens an app and permits
     assert.equal(h.nodes['sharing-open'].hidden, true);
     assert.equal(h.nodes['sharing-open'].href, undefined);
     assert.equal(h.nodes['sharing-connect'].disabled, false);
-    assert.match(h.nodes['sharing-status'].textContent, /could not connect sharing/);
+    assert.match(h.nodes['sharing-status'].textContent, /could not complete sign-in/);
   }
 });
 
@@ -133,7 +133,7 @@ test('email recovery carries validated app context and gives a neutral, retryabl
   assert.deepEqual(h.calls[1].body, { email: 'buyer@example.test', codeChallenge: challenge, state });
   assert.equal(h.nodes['sharing-email'].value, '');
   assert.equal(h.nodes['sharing-send'].disabled, false);
-  assert.match(h.nodes['sharing-status'].textContent, /If an eligible purchase uses that address/);
+  assert.match(h.nodes['sharing-status'].textContent, /If that address matches an eligible purchase/);
 });
 
 test('standalone recovery omits app credentials and handles rate limits and outages', async () => {
@@ -162,7 +162,7 @@ test('Back during an email request restores usable controls and ignores the stal
   assert.equal(h.nodes['sharing-send'].disabled, false);
   finishEmail(Response.json({ sent: true }));
   await pending;
-  assert.match(h.nodes['sharing-status'].textContent, /Enter the email used at checkout/);
+  assert.match(h.nodes['sharing-status'].textContent, /Enter the email you used at checkout/);
 });
 
 test('restore tokens leave browser history before use and are never replayed on Back', async () => {
@@ -210,6 +210,39 @@ test('connection page is private, uses external scripts, and describes explicit 
   assert.match(html, /script-src 'self'/);
   assert.match(html, /<script type="module" src="\/connect-sharing.js"><\/script>/);
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)/);
+  assert.match(html, /<h1>Connect this Mac<\/h1>/);
+  assert.match(html, /Continue to Screencast<\/button>/);
+  assert.match(html, /Open Screencast<\/a>/);
   assert.match(html, /explicitly choose Upload/);
   assert.match(html, /type="email"[^>]*required/);
+});
+
+test('free sharing needs only the app challenge and an explicit browser connection', async () => {
+  const callbackURL = `to.screencast.app://sharing/callback?code=${'A'.repeat(43)}&state=${state}`;
+  const h = harness(query, ({ path }) => path.endsWith('/status')
+    ? Response.json({ paid: false, mode: 'free', recoveryAvailable: false })
+    : Response.json({ callbackURL }));
+  await h.sharing.ready;
+  assert.equal(h.nodes['sharing-recovery'].hidden, true);
+  assert.equal(h.nodes['sharing-connect'].hidden, false);
+  assert.equal(h.nodes['sharing-connect'].textContent, 'Connect sharing');
+  assert.match(h.nodes['sharing-status'].textContent, /Sharing is free/);
+  assert.equal(h.calls.length, 1);
+  await h.nodes['sharing-connect'].dispatch('click');
+  assert.deepEqual(h.calls[1].body, { codeChallenge: challenge, state });
+  assert.equal(h.nodes['sharing-open'].href, callbackURL);
+  assert.match(h.nodes['sharing-status'].textContent, /If you chose Upload/);
+  assert.deepEqual(h.calls.map(c => c.path), ['/api/sharing/status', '/api/sharing/authorize']);
+});
+
+test('free sharing offers setup instructions without app context, even for old recovery links', async () => {
+  for (const search of ['', `?restore=${token}`]) {
+    const h = harness(search, ({ path }) => path.endsWith('/status')
+      ? Response.json({ paid: false, mode: 'free', recoveryAvailable: false }) : new Response('', { status: 410 }));
+    await h.sharing.ready;
+    assert.equal(h.nodes['sharing-recovery'].hidden, true);
+    assert.equal(h.nodes['sharing-connect'].hidden, true);
+    assert.equal(h.nodes['sharing-download'].hidden, false);
+    assert.match(h.nodes['sharing-status'].textContent, /cloud icon/);
+  }
 });

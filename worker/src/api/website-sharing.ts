@@ -11,11 +11,13 @@ const GRANT_TTL = 365 * 24 * 60 * 60;
 const URL_SAFE = /^[A-Za-z0-9_-]{43}$/;
 const STATE = /^[A-Za-z0-9_-]{32,128}$/;
 const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
-interface Ticket {
-  v: 1; purpose: "connect" | "restore"; session: string; mode: "test" | "live";
+type SharingMode = "free" | "test" | "live";
+interface Access { mode: SharingMode; session?: string }
+interface Ticket extends Access {
+  v: 1; purpose: "connect" | "restore";
   exp: number; challenge?: string; state?: string;
 }
-interface Grant { v: 1; purpose: "website-sharing"; session: string; mode: "test" | "live"; iat: number; exp: number }
+interface Grant extends Access { v: 1; purpose: "website-sharing"; iat: number; exp: number }
 interface Dependencies {
   stripeFactory?: (env: Env) => Stripe;
   now?: () => number;
@@ -30,7 +32,7 @@ function json(body: unknown, status = 200, extra: HeadersInit = {}): Response {
   headers.set("X-Content-Type-Options", "nosniff");
   return new Response(JSON.stringify(body), { status, headers });
 }
-function denied(): Response { return json({ error: "Connect a verified website purchase to continue." }, 401); }
+function denied(): Response { return json({ error: "Connect this Mac to continue." }, 401); }
 function encode(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
@@ -55,14 +57,21 @@ async function seal(value: Grant, secret: string): Promise<string> {
   const bytes = new Uint8Array(iv.length + encrypted.length); bytes.set(iv); bytes.set(encrypted, iv.length);
   return encode(bytes);
 }
-async function open(value: string, secret: string, mode: string, now: number): Promise<Grant | null> {
+// Previously connected Macs hold sealed live purchase grants. On renewal,
+// replace those with anonymous grants without keeping the purchase reference.
+function validAccess(value: Access, mode: SharingMode): boolean {
+  if (value.mode === "free") return mode === "free" && value.session === undefined;
+  return typeof value.session === "string" && (value.mode === mode ||
+    (mode === "free" && value.mode === "live" && value.session.startsWith("cs_live_")));
+}
+async function open(value: string, secret: string, mode: SharingMode, now: number): Promise<Grant | null> {
   try {
     if (value.length > 2048) return null;
     const bytes = decode(value);
     const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(0, 12) }, await key(secret), bytes.slice(12));
     const grant = JSON.parse(new TextDecoder().decode(plain)) as Grant;
-    return grant.v === 1 && grant.purpose === "website-sharing" && grant.mode === mode &&
-      typeof grant.session === "string" && Number.isInteger(grant.iat) && Number.isInteger(grant.exp) &&
+    return grant.v === 1 && grant.purpose === "website-sharing" && validAccess(grant, mode) &&
+      Number.isInteger(grant.iat) && Number.isInteger(grant.exp) &&
       grant.iat <= now + 60 && grant.exp > now && grant.exp - grant.iat === GRANT_TTL ? grant : null;
   } catch { return null; }
 }
@@ -94,14 +103,14 @@ async function makeTicket(env: Env, ticket: Ticket): Promise<string> {
   if (keys.length) await env.RELEASES.delete(keys);
   return token;
 }
-async function readTicket(env: Env, token: unknown, purpose: Ticket["purpose"], mode: string, now: number) {
+async function readTicket(env: Env, token: unknown, purpose: Ticket["purpose"], mode: SharingMode, now: number) {
   if (typeof token !== "string" || !URL_SAFE.test(token)) return null;
   const path = await ticketKey(token);
   const object = await env.RELEASES.get(path);
   if (!object) return null;
   const ticket = await object.json<Ticket>();
-  return ticket.v === 1 && ticket.purpose === purpose && ticket.mode === mode && ticket.exp > now &&
-    ticket.exp <= now + SHORT_TTL && typeof ticket.session === "string" ? { path, object, ticket } : null;
+  return ticket.v === 1 && ticket.purpose === purpose && validAccess(ticket, mode) && ticket.exp > now &&
+    ticket.exp <= now + SHORT_TTL ? { path, object, ticket } : null;
 }
 async function consume(env: Env, record: NonNullable<Awaited<ReturnType<typeof readTicket>>>): Promise<boolean> {
   // R2's conditional write makes concurrent redemption atomic. Never accept the same code twice.
@@ -112,7 +121,8 @@ async function consume(env: Env, record: NonNullable<Awaited<ReturnType<typeof r
   await env.RELEASES.delete(record.path);
   return true;
 }
-async function credentials(env: Env, session: string, mode: "test" | "live", now: number) {
+async function credentials(env: Env, access: Access, mode: SharingMode, now: number) {
+  const session = mode === "free" ? undefined : access.session;
   const grant: Grant = { v: 1, purpose: "website-sharing", session, mode, iat: now, exp: now + GRANT_TTL };
   const [sharingGrant, service] = await Promise.all([seal(grant, env.SERVICE_TOKEN_SECRET), issueServiceToken(env.SERVICE_TOKEN_SECRET, now)]);
   return json({ sharingGrant, serviceToken: service.token, expiresAt: service.expiresAt });
@@ -166,9 +176,11 @@ async function findPurchase(stripe: Stripe, env: Env, email: string, mode: "test
 export async function handleWebsiteSharing(request: Request, env: Env, dependencies: Dependencies = {}): Promise<Response | null> {
   const url = new URL(request.url);
   if (!url.pathname.startsWith("/api/sharing/")) return null;
-  const mode = purchase.stripeMode(env), site = purchase.baseUrl(env);
-  if (!mode || !site || !env.SERVICE_TOKEN_SECRET || env.SERVICE_TOKEN_SECRET.length < 32 || purchase.priceIds(env).size === 0 || env.UPLOAD_AUTH_MODE !== "app-store") {
-    return json({ error: "Purchase connection is temporarily unavailable." }, 503);
+  const mode = env.FREE_WEBSITE_SHARING === "true" ? "free" : purchase.stripeMode(env);
+  const site = purchase.baseUrl(env);
+  if (!mode || !site || !env.SERVICE_TOKEN_SECRET || env.SERVICE_TOKEN_SECRET.length < 32 ||
+      (mode !== "free" && purchase.priceIds(env).size === 0) || env.UPLOAD_AUTH_MODE !== "app-store") {
+    return json({ error: "Cloud sharing is temporarily unavailable." }, 503);
   }
   const route = url.pathname.slice("/api/sharing/".length);
   const browser = ["authorize", "restore", "restore/complete"].includes(route);
@@ -176,26 +188,40 @@ export async function handleWebsiteSharing(request: Request, env: Env, dependenc
   if ((origin && origin !== site.origin) || (browser && origin !== site.origin) ||
       (fetchSite && !["same-origin", "none"].includes(fetchSite))) return json({ error: "Cross-site request denied." }, 403);
   if ((route === "status" ? request.method !== "GET" : request.method !== "POST") ||
-      !["status", "authorize", "exchange", "token", "restore", "restore/complete"].includes(route)) return json({ error: "Not found." }, 404);
+      !["status", "anonymous", "authorize", "exchange", "token", "restore", "restore/complete"].includes(route)) return json({ error: "Not found." }, 404);
   if (url.search) return json({ error: "Invalid request." }, 400);
   const now = dependencies.now?.() ?? Math.floor(Date.now() / 1000);
   try {
     const limit = await env.SIGN_LIMITER.limit({ key: `website-sharing:${route}:${request.headers.get("CF-Connecting-IP") || "unknown"}` });
     if (!limit.success) return json({ error: "Please wait a minute and try again." }, 429);
-    const stripe = (dependencies.stripeFactory || purchase.stripeClient)(env);
+    const stripe = () => (dependencies.stripeFactory || purchase.stripeClient)(env);
     if (route === "status") {
-      const paid = await paidSession(stripe, env, purchase.requestedSession(request, mode), mode);
+      if (mode === "free") return json({ paid: false, mode, recoveryAvailable: false });
+      const paid = await paidSession(stripe(), env, purchase.requestedSession(request, mode), mode);
       return json({ paid: Boolean(paid), mode, recoveryAvailable: isPurchaseEmailConfigured(env) });
     }
     const parsed = await readJSONBody(request, 8192);
     if (!parsed.ok) return json({ error: "Invalid request." }, parsed.status);
     const body = parsed.value as Record<string, unknown>;
     if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Invalid request." }, 400);
+    if (route === "anonymous") {
+      if (mode !== "free") return denied();
+      if (request.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+        return json({ error: "Expected JSON." }, 415);
+      }
+      if (Object.keys(body).length !== 0) return json({ error: "Invalid request." }, 400);
+      const service = await issueServiceToken(env.SERVICE_TOKEN_SECRET, now);
+      return json({ serviceToken: service.token, expiresAt: service.expiresAt });
+    }
     if (route === "authorize") {
       if (!validBinding(body)) return json({ error: "Invalid app connection." }, 400);
-      const session = await paidSession(stripe, env, purchase.requestedSession(request, mode), mode);
-      if (!session) return denied();
-      const code = await makeTicket(env, { v: 1, purpose: "connect", session: session.id, mode, exp: now + SHORT_TTL,
+      const access: Access = { mode };
+      if (mode !== "free") {
+        const session = await paidSession(stripe(), env, purchase.requestedSession(request, mode), mode);
+        if (!session) return denied();
+        access.session = session.id;
+      }
+      const code = await makeTicket(env, { v: 1, purpose: "connect", ...access, exp: now + SHORT_TTL,
         challenge: body.codeChallenge as string, state: body.state as string });
       const callback = new URL("to.screencast.app://sharing/callback");
       callback.searchParams.set("code", code); callback.searchParams.set("state", body.state as string);
@@ -205,15 +231,17 @@ export async function handleWebsiteSharing(request: Request, env: Env, dependenc
       const record = await readTicket(env, body.code, "connect", mode, now);
       if (!record || typeof body.codeVerifier !== "string" || !VERIFIER.test(body.codeVerifier) ||
           body.state !== record.ticket.state || await digest(body.codeVerifier) !== record.ticket.challenge) return denied();
-      if (!await paidSession(stripe, env, record.ticket.session, mode) || !await consume(env, record)) return denied();
-      return credentials(env, record.ticket.session, mode, now);
+      if (mode !== "free" && !await paidSession(stripe(), env, record.ticket.session ?? null, mode)) return denied();
+      if (!await consume(env, record)) return denied();
+      return credentials(env, record.ticket, mode, now);
     }
     if (route === "token") {
       if (typeof body.sharingGrant !== "string") return denied();
       const grant = await open(body.sharingGrant, env.SERVICE_TOKEN_SECRET, mode, now);
-      if (!grant || !await paidSession(stripe, env, grant.session, mode)) return denied();
-      return credentials(env, grant.session, mode, now);
+      if (!grant || (mode !== "free" && !await paidSession(stripe(), env, grant.session ?? null, mode))) return denied();
+      return credentials(env, grant, mode, now);
     }
+    if (mode === "free") return json({ error: "Sharing no longer requires a purchase." }, 410);
     if (route === "restore") {
       if (!isPurchaseEmailConfigured(env)) return json({ error: "Purchase recovery is temporarily unavailable." }, 503);
       if (typeof body.email !== "string" || body.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email) ||
@@ -221,7 +249,7 @@ export async function handleWebsiteSharing(request: Request, env: Env, dependenc
       const email = body.email.trim().toLowerCase();
       const emailLimit = await env.SIGN_LIMITER.limit({ key: `website-restore-email:${await digest(email)}` });
       if (!emailLimit.success) return json({ sent: true });
-      const found = await findPurchase(stripe, env, email, mode);
+      const found = await findPurchase(stripe(), env, email, mode);
       if (found) {
         const token = await makeTicket(env, { v: 1, purpose: "restore", session: found.session, mode, exp: now + SHORT_TTL });
         const restore = new URL("/connect-sharing.html", site);
@@ -232,10 +260,10 @@ export async function handleWebsiteSharing(request: Request, env: Env, dependenc
       return json({ sent: true });
     }
     const record = await readTicket(env, body.token, "restore", mode, now);
-    if (!record || !await paidSession(stripe, env, record.ticket.session, mode) || !await consume(env, record)) return denied();
+    if (!record?.ticket.session || !await paidSession(stripe(), env, record.ticket.session, mode) || !await consume(env, record)) return denied();
     return json({ paid: true }, 200, { "Set-Cookie": `__Host-screencast-purchase=${encodeURIComponent(record.ticket.session)}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure` });
   } catch (error) {
-    (dependencies.logger || console).error("Website purchase connection failed:", (error as { type?: string; name?: string })?.type || (error as Error)?.name || "unknown");
-    return json({ error: "Purchase connection is temporarily unavailable. Please try again." }, 503);
+    (dependencies.logger || console).error("Website sharing connection failed:", (error as { type?: string; name?: string })?.type || (error as Error)?.name || "unknown");
+    return json({ error: "Cloud sharing is temporarily unavailable. Please try again." }, 503);
   }
 }

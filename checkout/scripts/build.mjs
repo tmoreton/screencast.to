@@ -8,7 +8,7 @@ await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 
 export const publicFiles = [
-  'index.html', 'confirmation.html', 'confirmation.js', 'checkout.js',
+  'index.html', 'confirmation.html', 'confirmation.js',
   'connect-sharing.html', 'connect-sharing.js', 'sharing-pending.js',
   'styles.css', 'assets', 'bundle', 'policies', 'support.html', 'robots.txt',
   'sitemap.xml',

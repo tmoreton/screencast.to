@@ -168,8 +168,7 @@ final class UploadClient {
                 Self.cachedServiceToken = nil
             }
             if code == 401, UploadConfig.sharingMode == .website {
-                WebsiteSharingManager.shared.requirePurchaseVerification()
-                throw WebsiteSharingError.verificationRequired
+                WebsiteSharingManager.shared.invalidate(token)
             }
             throw UploadError.signFailed(code)
         }

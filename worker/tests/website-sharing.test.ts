@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { handleWebsiteSharing } from "../src/api/website-sharing";
-import { verifyServiceToken } from "../src/auth/service-token";
+import { authorizeUpload, verifyServiceToken } from "../src/auth/service-token";
 import type { Env } from "../src/env";
 
 const verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -305,4 +305,123 @@ test("recovery bounds session-list pages and paid-session checks even when Strip
     if (eligibleAddress) assert.equal(purchaseChecks, 10);
     else assert.equal(listCalls, 10);
   }
+});
+
+test("a free native upload gets only a 15-minute bearer token without a browser or stored grant", async () => {
+  const f = fixture();
+  f.env.FREE_WEBSITE_SHARING = "true";
+  f.env.STRIPE_SECRET_KEY = f.env.STRIPE_PRICE_ID = "";
+  delete (f.env as Partial<Env>).RELEASES;
+  f.dependencies.stripeFactory = () => assert.fail("Anonymous sharing must not use Stripe");
+  const request = new Request("https://screencast.to/api/sharing/anonymous", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+  });
+  const response = (await handleWebsiteSharing(request, f.env, f.dependencies))!;
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Cache-Control"), "private, no-store, max-age=0");
+  assert.equal(response.headers.get("Set-Cookie"), null);
+  const auth = await response.json() as { serviceToken: string; expiresAt: number };
+  assert.deepEqual(Object.keys(auth).sort(), ["expiresAt", "serviceToken"]);
+  assert.equal(auth.expiresAt, f.dependencies.now() + 900);
+  const sign = new Request("https://share.screencast.to/sign", {
+    method: "POST", headers: { Authorization: `Bearer ${auth.serviceToken}` },
+  });
+  assert.equal(await authorizeUpload(sign, f.env), true);
+  assert.equal(await verifyServiceToken(auth.serviceToken, f.env.SERVICE_TOKEN_SECRET, auth.expiresAt), false);
+  assert.equal(f.sent.length, 0);
+});
+
+test("anonymous upload authorization enforces free mode, origin, request shape and rate limits", async () => {
+  const f = fixture();
+  assert.equal((await f.call("anonymous", {})).status, 401);
+  f.env.FREE_WEBSITE_SHARING = "true";
+  assert.equal((await f.call("anonymous")).status, 404);
+  assert.equal((await f.call("anonymous?extra=1", {})).status, 400);
+  for (const body of [null, [], "text", { state }, { sharingGrant: "extra" }]) {
+    assert.equal((await f.call("anonymous", body)).status, 400);
+  }
+  assert.equal((await f.call("anonymous", {}, { "Content-Type": "text/plain" })).status, 415);
+  assert.equal((await f.call("anonymous", { extra: "a".repeat(9000) })).status, 413);
+  assert.equal((await f.call("anonymous", {}, { Origin: "https://other.example" })).status, 403);
+  assert.equal((await f.call("anonymous", {}, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  f.env.SIGN_LIMITER.limit = async () => ({ success: false });
+  assert.equal((await f.call("anonymous", {})).status, 429);
+  f.env.UPLOAD_AUTH_MODE = "self-hosted";
+  assert.equal((await f.call("anonymous", {})).status, 503);
+  f.env.UPLOAD_AUTH_MODE = "app-store";
+  f.env.SERVICE_TOKEN_SECRET = "";
+  assert.equal((await f.call("anonymous", {})).status, 503);
+});
+
+test("a free Mac connects without Stripe or cookies and gets a renewable upload token", async () => {
+  const f = fixture();
+  f.env.FREE_WEBSITE_SHARING = "true";
+  f.env.STRIPE_SECRET_KEY = f.env.STRIPE_PRICE_ID = "";
+  f.dependencies.stripeFactory = () => assert.fail("Free sharing must not use Stripe");
+  const call = async (route: string, body?: unknown, browser = false) => {
+    const request = f.request(route, body);
+    request.headers.delete("Cookie");
+    if (!browser) request.headers.delete("Origin");
+    const response = (await handleWebsiteSharing(request, f.env, f.dependencies))!;
+    assert.equal(response.headers.get("Set-Cookie"), null);
+    return response;
+  };
+  assert.deepEqual(await (await call("status")).json(), { mode: "free", paid: false, recoveryAvailable: false });
+  const auth = { codeChallenge: challenge, state };
+  assert.equal((await call("authorize", auth)).status, 403);
+  assert.equal((await call("authorize", { state }, true)).status, 400);
+  const response = await call("authorize", auth, true);
+  assert.equal(response.status, 200);
+  const callback = new URL((await response.json() as any).callbackURL);
+  assert.equal(callback.protocol, "to.screencast.app:");
+  assert.equal(callback.host, "sharing");
+  assert.equal(callback.pathname, "/callback");
+  assert.equal(callback.searchParams.get("state"), state);
+  const code = callback.searchParams.get("code")!;
+  assert.match(code, /^[A-Za-z0-9_-]{43}$/);
+  const exchange = { code, codeVerifier: verifier, state };
+  assert.equal((await call("exchange", { ...exchange, state: "x".repeat(43) })).status, 401);
+  assert.equal((await call("exchange", { ...exchange, codeVerifier: "x".repeat(43) })).status, 401);
+  const exchanged = await call("exchange", exchange);
+  assert.equal(exchanged.status, 200);
+  const grant = await exchanged.json() as any;
+  assert.equal(await verifyServiceToken(grant.serviceToken, f.env.SERVICE_TOKEN_SECRET), true);
+  assert.equal((await call("exchange", exchange)).status, 401);
+  f.advance(901);
+  const renewed = await call("token", { sharingGrant: grant.sharingGrant });
+  assert.equal(renewed.status, 200);
+  const next = await renewed.json() as any;
+  assert.equal(await verifyServiceToken(next.serviceToken, f.env.SERVICE_TOKEN_SECRET, f.dependencies.now()), true);
+  assert.notEqual(next.sharingGrant, grant.sharingGrant);
+  assert.equal((await call("token", { sharingGrant: "invalid" })).status, 401);
+  assert.equal((await call("restore", { email: "unused@example.com" }, true)).status, 410);
+  assert.equal(f.sent.length, 0);
+  f.advance(366 * 86400);
+  assert.equal((await call("token", { sharingGrant: next.sharingGrant })).status, 401);
+  f.env.SIGN_LIMITER.limit = async () => ({ success: false });
+  assert.equal((await call("authorize", auth, true)).status, 429);
+});
+
+test("an already connected production Mac can renew its old sealed grant after sharing becomes free", async () => {
+  const f = fixture();
+  f.env.STRIPE_SECRET_KEY = "sk_live_1234567890";
+  f.session.id = "cs_live_1234567890123456";
+  f.session.livemode = f.charge.livemode = f.intent.livemode = true;
+  const response = await f.call("authorize", { codeChallenge: challenge, state }, {
+    Cookie: `__Host-screencast-purchase=${f.session.id}`,
+  });
+  const code = new URL((await response.json() as any).callbackURL).searchParams.get("code");
+  const original = await f.call("exchange", { code, state, codeVerifier: verifier });
+  const { sharingGrant } = await original.json() as any;
+  assert.ok(sharingGrant);
+  f.advance(901);
+  f.env.FREE_WEBSITE_SHARING = "true";
+  f.dependencies.stripeFactory = () => assert.fail("Old grants can renew without Stripe");
+  const renewed = await f.call("token", { sharingGrant }, { Cookie: "" });
+  assert.equal(renewed.status, 200);
+  const next = await renewed.json() as any;
+  assert.equal(await verifyServiceToken(next.serviceToken, f.env.SERVICE_TOKEN_SECRET, f.dependencies.now()), true);
+  assert.equal((await f.call("token", { sharingGrant: next.sharingGrant })).status, 200);
+  f.env.FREE_WEBSITE_SHARING = "false";
+  assert.equal((await f.call("token", { sharingGrant: next.sharingGrant })).status, 401);
 });

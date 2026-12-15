@@ -54,6 +54,7 @@ export function mountSharing(document, window, request = window.fetch.bind(windo
     window.history.replaceState(null, '', cleanURL.pathname + cleanURL.search);
   }
   let restore = context?.restore;
+  let free = false;
   let paid = false;
   let recoveryAvailable = false;
   let busy = false;
@@ -77,22 +78,32 @@ export function mountSharing(document, window, request = window.fetch.bind(windo
     nodes['sharing-start-again'].hidden = true;
   }
 
-  function renderPurchase() {
+  function renderSharing() {
     resetActions();
     send.disabled = false;
-    if (paid && connecting) {
+    if (free) {
+      if (connecting) {
+        connect.hidden = false;
+        connect.disabled = false;
+        connect.textContent = 'Connect sharing';
+        status.textContent = 'Sharing is free. Connect this Mac without signing in. If you chose Upload, your video will upload when you return to Screencast.';
+      } else {
+        nodes['sharing-download'].hidden = false;
+        status.textContent = 'To share for free, open Screencast and click the cloud icon next to a recording. If the app says “Connect purchase,” you can use that button too. No payment is needed.';
+      }
+    } else if (paid && connecting) {
       connect.hidden = false;
       connect.disabled = false;
-      status.textContent = 'Your website purchase is verified. Connect sharing to this Mac. Recordings upload only when you choose Upload.';
+      status.textContent = 'Your purchase is verified. Continue to sign in on this Mac. Recordings upload only when you choose Upload.';
     } else if (paid) {
       nodes['sharing-download'].hidden = false;
-      status.textContent = 'Your website purchase is verified. If a connection window is still open, close or cancel it, then choose Connect purchase in Screencast to start again.';
+      status.textContent = 'Your purchase is verified. If a sign-in window is still open, close or cancel it, then choose Sign in from the Screencast menu.';
     } else if (recoveryAvailable) {
       recovery.hidden = false;
-      status.textContent = 'Enter the email used at checkout to verify your website purchase. We will send a secure link if an eligible purchase is found.';
+      status.textContent = 'Enter the email you used at checkout to sign in with your purchase.';
     } else {
       retry.hidden = false;
-      status.textContent = 'Purchase verification by email is temporarily unavailable. Try again shortly or contact support@screencast.to.';
+      status.textContent = 'Email sign-in is temporarily unavailable. Try again shortly or contact support@screencast.to.';
     }
   }
 
@@ -106,12 +117,12 @@ export function mountSharing(document, window, request = window.fetch.bind(windo
     });
   }
 
-  async function checkPurchase() {
+  async function checkSharing() {
     if (!context || busy) return;
     busy = true;
     const current = ++generation;
     resetActions();
-    status.textContent = 'Checking your website purchase…';
+    status.textContent = 'Checking sharing availability…';
     try {
       const response = await api('/api/sharing/status');
       if (!response.ok) throw new Error('unavailable');
@@ -119,24 +130,25 @@ export function mountSharing(document, window, request = window.fetch.bind(windo
       if (current !== generation) return;
       if (typeof payload?.paid !== 'boolean' ||
           (payload.paid && !['live', 'test'].includes(payload.mode))) throw new Error('invalid status');
+      free = payload.mode === 'free';
       paid = payload.paid;
-      recoveryAvailable = payload.recoveryAvailable === true;
+      recoveryAvailable = !free && payload.recoveryAvailable === true;
       nodes['sharing-test'].hidden = payload.mode !== 'test';
-      renderPurchase();
+      renderSharing();
     } catch {
       if (current !== generation) return;
-      paid = false;
+      free = paid = recoveryAvailable = false;
       retry.hidden = false;
-      status.textContent = 'We could not check your purchase right now. Please try again.';
+      status.textContent = 'We could not check sharing availability. Please try again.';
     } finally { if (current === generation) busy = false; }
   }
 
   async function authorize() {
-    if (!context || !connecting || !paid || busy) return;
+    if (!context || !connecting || (!free && !paid) || busy) return;
     busy = true;
     const current = ++generation;
     connect.disabled = true;
-    status.textContent = 'Preparing a secure connection to Screencast…';
+    status.textContent = 'Connecting your Mac…';
     try {
       const response = await api('/api/sharing/authorize', {
         codeChallenge: context.codeChallenge, state: context.state,
@@ -149,11 +161,15 @@ export function mountSharing(document, window, request = window.fetch.bind(windo
       open.href = callback;
       open.hidden = false;
       connect.hidden = true;
-      status.textContent = 'Ready to return to Screencast. Open the app to finish connecting. Nothing has been uploaded.';
+      status.textContent = free
+        ? 'Open Screencast to finish connecting. If you chose Upload, your video will upload and the link will be copied to your clipboard.'
+        : 'Open Screencast to finish signing in. Nothing has been uploaded.';
     } catch {
       if (current !== generation) return;
       connect.disabled = false;
-      status.textContent = 'We could not connect sharing right now. Try Connect sharing again, or reopen this page from the app.';
+      status.textContent = free
+        ? 'We could not connect this Mac. Try again, or reopen this page from Screencast.'
+        : 'We could not complete sign-in. Try again, or reopen this page from Screencast.';
     } finally { if (current === generation) busy = false; }
   }
 
@@ -165,7 +181,7 @@ export function mountSharing(document, window, request = window.fetch.bind(windo
     busy = true;
     const current = ++generation;
     send.disabled = true;
-    status.textContent = 'Requesting a secure purchase email…';
+    status.textContent = 'Requesting your sign-in link…';
     try {
       const response = await api('/api/sharing/restore', {
         email: address,
@@ -173,19 +189,19 @@ export function mountSharing(document, window, request = window.fetch.bind(windo
       });
       if (current !== generation) return;
       if (response.status === 429) {
-        status.textContent = 'Please wait a few minutes before requesting another purchase email.';
+        status.textContent = 'Please wait a few minutes before requesting another sign-in link.';
       } else if (!response.ok) {
-        status.textContent = 'Purchase email is temporarily unavailable. Please try again shortly or contact support@screencast.to.';
+        status.textContent = 'Email sign-in is temporarily unavailable. Try again shortly or contact support@screencast.to.';
       } else {
         const payload = await response.json();
         if (current !== generation) return;
         if (payload?.sent !== true) throw new Error('invalid response');
         email.value = '';
-        status.textContent = 'If an eligible purchase uses that address, a verification link is on its way. Check your inbox and spam folder.';
+        status.textContent = 'If that address matches an eligible purchase, a sign-in link is on its way. Check your inbox and spam folder.';
       }
     } catch {
       if (current !== generation) return;
-      status.textContent = 'We could not request your purchase email. Please try again.';
+      status.textContent = 'We could not request your sign-in link. Please try again.';
     } finally {
       if (current === generation) { busy = false; send.disabled = false; }
     }
@@ -194,8 +210,7 @@ export function mountSharing(document, window, request = window.fetch.bind(windo
   async function initialize() {
     resetActions();
     if (!context) {
-      nodes['sharing-start-again'].hidden = false;
-      status.textContent = 'This connection or purchase link is invalid. Return to Screencast and choose Connect sharing, or start a new purchase recovery.';
+      status.textContent = 'This connection link is invalid. Click the cloud icon next to a recording in Screencast to try again.';
       return;
     }
     if (restore) {
@@ -204,33 +219,33 @@ export function mountSharing(document, window, request = window.fetch.bind(windo
       busy = true;
       const current = ++generation;
       let restored = false;
-      status.textContent = 'Verifying your secure purchase link…';
+      status.textContent = 'Verifying your sign-in link…';
       try {
         const response = await api('/api/sharing/restore/complete', { token });
         restored = response.ok && (await response.json())?.paid === true;
       } catch { /* An expired or unavailable link can be replaced without exposing its token. */ }
       if (current !== generation) return;
       busy = false;
-      await checkPurchase();
-      if (!restored) {
+      await checkSharing();
+      if (!restored && !free) {
         nodes['sharing-start-again'].hidden = false;
-        status.textContent = 'This purchase link has expired, was already used, or could not be verified. Request a new email to try again.';
+        status.textContent = 'This sign-in link has expired, was already used, or could not be verified. Request a new link to try again.';
       }
       return;
     }
-    await checkPurchase();
+    await checkSharing();
   }
 
   connect.addEventListener('click', authorize);
   open.addEventListener('click', () => { clearPendingSharing(window); });
   recovery.addEventListener('submit', sendRecovery);
-  retry.addEventListener('click', checkPurchase);
+  retry.addEventListener('click', checkSharing);
   window.addEventListener('pagehide', () => { generation += 1; busy = false; });
   window.addEventListener('pageshow', (event) => {
-    if (event.persisted) return checkPurchase();
+    if (event.persisted) return checkSharing();
   });
   const ready = initialize();
-  return { ready, reload: checkPurchase };
+  return { ready, reload: checkSharing };
 }
 
 if (typeof document !== 'undefined') mountSharing(document, window);

@@ -30,7 +30,7 @@ enum UploadConfig {
 
     /// Public source builds are deliberately disabled unless a developer opts
     /// into a self-hosted service. Official archives select their distribution's
-    /// purchase verification flow.
+    /// upload service.
     static var sharingMode: SharingMode {
         guard let value = bundleString(for: sharingModeInfoKey) else {
             return .disabled
@@ -67,12 +67,8 @@ enum UploadConfig {
         return url
     }
 
-    static var websiteExchangeEndpoint: URL? {
-        websiteBaseURL?.appending(path: "api/sharing/exchange")
-    }
-
     static var websiteTokenEndpoint: URL? {
-        websiteBaseURL?.appending(path: "api/sharing/token")
+        websiteBaseURL?.appending(path: "api/sharing/anonymous")
     }
 
     /// Optional bearer credential for a developer's own Worker. It is never

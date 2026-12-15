@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="A local-first Mac screen recorder for demos, walkthroughs, and bug reports. One payment, private download, no subscription.">
+  <meta name="description" content="Download Screencast.to for free. Record your Mac screen, camera, microphone, and system audio, then save the movie on your Mac.">
   <meta name="theme-color" content="#f5f0e6">
-  <title>Screencast.to — Record the work, not another subscription</title>
+  <title>Screencast.to — Free screen recorder for Mac</title>
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Screencast.to">
-  <meta property="og:title" content="Screencast.to — Local-first screen recording for Mac">
-  <meta property="og:description" content="Record a screen or region, mix camera and audio, and keep the result on your Mac. One payment, no subscription.">
+  <meta property="og:title" content="Screencast.to — Free screen recorder for Mac">
+  <meta property="og:description" content="Record a screen or region with camera and audio, then keep the movie on your Mac. Free to download and use.">
   <meta property="og:url" content="https://screencast.to/">
   <meta property="og:image" content="https://screencast.to/assets/website.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -19,7 +19,6 @@
 </head>
 <body id="top">
   <a class="skip-link" href="#main">Skip to content</a>
-  <div id="checkout-notice" class="notice" role="status" hidden></div>
   <header class="site-header">
     <nav class="nav-shell" aria-label="Primary navigation">
       <a class="brand" href="#top" aria-label="Screencast.to home">
@@ -32,31 +31,38 @@
         <a href="#privacy">Privacy</a>
         <a href="/bundle/">Bundle</a>
         <a href="#faq">FAQ</a>
-        <a class="button button--small" href="#buy">Buy for <span data-price>$29</span></a>
+        <a class="button button--small" href="/api/download">Free download</a>
       </div>
     </nav>
   </header>
 
   <main id="main">
     <section class="hero shell" aria-labelledby="hero-title">
-      <div class="hero-kicker"><span class="record-pulse"></span> LOCAL-FIRST SCREEN RECORDING FOR MAC</div>
-      <h1 id="hero-title">RECORD THE WORK.<span>SKIP THE MONTHLY BILL.</span></h1>
+      <div class="hero-kicker"><span class="record-pulse"></span> FREE SCREEN RECORDER FOR MAC</div>
+      <h1 id="hero-title">RECORD YOUR SCREEN.<span>KEEP THE FILE.</span></h1>
       <div class="hero-lower">
         <div class="hero-copy">
-          <p>Capture a screen or region, mix camera and audio, pause and zoom live, then keep the finished movie on your Mac.</p>
+          <p>Record your whole screen or just a region. Add your camera and audio, zoom in as you go, and save the movie on your Mac.</p>
           <div class="hero-actions">
-            <a class="button" href="#buy">Buy once — <span data-price>$29</span></a>
-            <a class="text-link" href="#demo">See the recording flow ↓</a>
+            <a class="button" href="/api/download">
+              <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+              Download for Mac
+            </a>
+            <a class="text-link" href="#demo">Preview the controls ↓</a>
           </div>
-          <p class="microcopy">macOS 15+ · Intel and Apple silicon · No Screencast account</p>
+          <p class="microcopy">Free · macOS 15+ · Apple silicon and Intel</p>
         </div>
-        <aside class="price-slate" aria-label="One-time price">
-          <p>THE KEEP-IT-SIMPLE PRICE</p>
-          <div class="price"><sup data-price-currency>$</sup><span data-price-number>29</span></div>
-          <strong>ONE PAYMENT. NO RENEWAL.</strong>
-          <div class="slate-rule"></div>
-          <span>Private Stripe checkout → signed Mac download</span>
-        </aside>
+        <div class="recording-slate" aria-hidden="true">
+          <div class="slate-header"><span><i class="record-pulse"></i> RECORDING</span><span>SCREEN + CAMERA</span></div>
+          <div class="slate-meter">
+            <span>00:42</span>
+            <svg viewBox="0 0 215 80" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round">
+              <path d="M4 37v6m9-16v26m9-37v48m9-43v38m9-25v12m9-18v24m9-43v62m9-50v38m9-26v14m9-17v20m9-13v6m9-19v32m9-49v66m9-55v44m9-36v28m9-18v8m9-14v20m9-28v36m9-49v62m9-46v30m9-22v14m9-10v6m9-13v20m9-13v6"/>
+            </svg>
+          </div>
+          <div class="slate-track"></div>
+          <div class="slate-caption">Microphone + system audio</div>
+        </div>
       </div>
     </section>
 
@@ -95,15 +101,8 @@
         <article><span>02</span><h3>MIX THE MOMENT</h3><p>Add an optional camera bubble, microphone, and system audio without turning the setup into a studio.</p></article>
         <article><span>03</span><h3>PAUSE + ZOOM</h3><p>Stop to collect your thoughts and zoom live when a detail deserves the screen.</p></article>
         <article><span>04</span><h3>KEEP THE FILE</h3><p>The result is a normal movie on your Mac. Reveal it in Finder, play it, or delete it yourself.</p></article>
-        <article><span>05</span><h3>SHARE ON PURPOSE</h3><p>Uploads happen only when you choose. Official temporary links are separate from the local recording core.</p></article>
+        <article><span>05</span><h3>SHARE A LINK</h3><p>Click the cloud icon next to a recording to upload it for free. Screencast.to copies a temporary link to your clipboard.</p></article>
         <article class="feature-grid__accent"><span>06</span><h3>STAY CURRENT</h3><p>The website edition receives signed Sparkle updates. The Mac App Store edition updates through Apple.</p></article>
-      </div>
-    </section>
-
-    <section class="math-section" aria-labelledby="math-title">
-      <div class="shell math-grid">
-        <div><p class="section-kicker">THE MATH IS DELIBERATELY BORING</p><h2 id="math-title">PAY ONCE.<br>KEEP RECORDING.</h2><p>No seat plan, no monthly recording allowance, no renewal date hiding in your calendar.</p></div>
-        <div class="math-card"><span>YOUR TOTAL</span><strong data-price>$29</strong><p>One payment for the website edition.</p><hr><span>MONTH TWO</span><strong>$0</strong><p>No Screencast.to subscription.</p></div>
       </div>
     </section>
 
@@ -112,34 +111,32 @@
       <ol class="privacy-flow"><li><b>1</b><span>You record</span><small>ON YOUR MAC</small></li><li><b>2</b><span>Screencast.to makes the movie</span><small>ON YOUR MAC</small></li><li><b>3</b><span>You decide what happens next</span><small>STILL YOUR CALL</small></li></ol>
     </section>
 
-    <section class="buy-section shell" id="buy" aria-labelledby="buy-title">
-      <div class="buy-copy"><p class="section-kicker">WEBSITE EDITION</p><h2 id="buy-title">BUY IT. DOWNLOAD IT. KEEP USING IT.</h2><p>The website edition is Developer ID signed, notarized by Apple, and updated with Sparkle. Stripe handles payment; the installer is released only after payment confirmation.</p></div>
-      <div class="buy-card">
-        <div class="price price--buy"><sup data-price-currency>$</sup><span data-price-number>29</span></div>
-        <p>ONE-TIME PURCHASE · PLUS APPLICABLE TAX</p>
-        <ul><li>Screen and region recording</li><li>Camera, microphone, and system audio</li><li>Pause, live zoom, and teleprompter</li><li>Signed automatic updates</li><li>Universal Mac app</li></ul>
-        <form id="checkout-form" method="post" action="/api/checkout">
-          <button id="checkout-button" class="button checkout-button" type="submit" disabled>Checking availability…</button>
-        </form>
-        <p id="checkout-status" class="checkout-status" role="status">Checking secure checkout availability…</p>
-        <button id="checkout-retry" class="retry" type="button" hidden>Check again</button>
-        <p class="buy-legal">Website purchases and Mac App Store purchases are separate. The Productivity Bundle will be sold only through Apple. <a href="/policies/#offer">Offer terms</a>.</p>
+    <section class="download-section shell" id="download" aria-labelledby="download-title">
+      <div>
+        <p class="section-kicker">FREE FOR MAC</p>
+        <h2 id="download-title">START RECORDING.</h2>
+        <p>Get the latest version for Apple silicon and Intel Macs running macOS 15 or later. We sign the app with Developer ID, and Apple notarizes it.</p>
+        <a class="button" href="/api/download">Download the latest version ↓</a>
       </div>
+      <ol class="install-steps">
+        <li>Open the downloaded disk image.</li>
+        <li>Drag Screencast.to into Applications.</li>
+        <li>Open the app and allow screen recording when macOS asks.</li>
+      </ol>
     </section>
 
     <section class="faq shell" id="faq" aria-labelledby="faq-title">
-      <div class="section-heading"><p>QUESTIONS WITHOUT THE SALES FOG</p><h2 id="faq-title">FAIR QUESTIONS.</h2></div>
-      <details><summary>Is this a subscription?</summary><p>No. The website edition is a one-time purchase. There is no recurring Screencast.to fee.</p></details>
-      <details><summary>Where is my download?</summary><p>After Stripe confirms payment, the confirmation page lets you download the current installer from private storage. Purchase access remains available in the same browser for 30 days.</p></details>
-      <details><summary>How do updates work?</summary><p>The website edition checks Screencast.to’s private Sparkle feed using an access token bundled only in official builds. Updates are signed with the project’s Sparkle key and Apple Developer ID. Mac App Store copies update through Apple.</p></details>
-      <details><summary>Can I buy it from the Mac App Store?</summary><p>That edition is being prepared. It will be a separate Apple purchase and will also be eligible for the planned three-app Productivity Bundle.</p></details>
-      <details><summary>Can I inspect the source?</summary><p>Yes. Current source is available for noncommercial use under PolyForm Noncommercial 1.0.0. Official binaries, support, and purchase delivery are separate from the source grant.</p></details>
+      <div class="section-heading"><h2 id="faq-title">FREQUENTLY ASKED QUESTIONS.</h2></div>
+      <details><summary>Is Screencast.to free?</summary><p>Yes. Download the Mac app and record as often as you like. You don’t need an account or a subscription.</p></details>
+      <details><summary>Where are my recordings?</summary><p>Screencast.to saves your movies in the Screencast folder inside Movies on your Mac. Open the folder from the menu bar to find your recordings in Finder.</p></details>
+      <details><summary>How do updates work?</summary><p>The website edition uses Sparkle to check for signed updates. Mac App Store copies update through Apple.</p></details>
+      <details><summary>How do I share a recording?</summary><p>Click the cloud icon next to a recording. The app uploads your video for free and copies a temporary link to your clipboard. In website version 3.3.0 or later, this happens right in the app, without a browser or sign-in.</p><p>Anyone with the link can watch. Uploaded videos are normally deleted within 24–48 hours. Your original stays on your Mac. <a href="/support#sharing">Get help with older versions</a>.</p></details>
+      <details><summary>Can I inspect the source?</summary><p>Yes. The <a href="https://github.com/tmoreton/screencast.to" rel="noreferrer">source code</a> is available for noncommercial use under PolyForm Noncommercial 1.0.0.</p></details>
     </section>
   </main>
 
   <footer>
-    <div class="shell footer-grid"><div><a class="brand" href="#top"><img src="/assets/screencast-mark.svg" alt="" width="32" height="32"><span>SCREENCAST.TO</span></a><p>Local-first recording for macOS. One payment, no subscription.</p></div><div><a href="/bundle/">Bundle preview</a><a href="/policies/">Policies</a><a href="/policies/#privacy">Privacy</a><a href="/support.html">Support</a><a href="https://github.com/tmoreton/screencast.to" rel="noreferrer">Source</a></div></div>
+    <div class="shell footer-grid"><div><a class="brand" href="#top"><img src="/assets/screencast-mark.svg" alt="" width="32" height="32"><span>SCREENCAST.TO</span></a><p>Free screen recording for macOS.</p></div><div><a href="/bundle/">Bundle preview</a><a href="/policies/">Policies</a><a href="/policies/#privacy">Privacy</a><a href="/support">Support</a><a href="https://github.com/tmoreton/screencast.to" rel="noreferrer">Source</a></div></div>
   </footer>
-  <script type="module" src="/checkout.js"></script>
 </body>
 </html>

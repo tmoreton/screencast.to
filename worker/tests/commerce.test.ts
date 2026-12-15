@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { commerceInternals, handleCommerce } from "../src/commerce";
+import { renderHome } from "../src/views/home";
 import type { Env } from "../src/env";
 
 const publishToken = "release-publish-token-that-is-at-least-thirty-two-characters";
@@ -12,7 +13,7 @@ function fakeEnv() {
   const bucket = {
     async head(key: string) {
       const value = objects.get(key);
-      return value ? { key, size: value.bytes.byteLength, customMetadata: value.customMetadata } : null;
+      return value ? { key, size: value.bytes.byteLength, httpEtag: '"etag"', customMetadata: value.customMetadata } : null;
     },
     async get(key: string) {
       const value = objects.get(key);
@@ -39,7 +40,6 @@ function fakeEnv() {
     STRIPE_PRICE_ID: "price_current",
     STRIPE_ALLOWED_PRICE_IDS: "price_old",
     CHECKOUT_BASE_URL: "https://screencast.to",
-    CHECKOUT_ENABLED: "false",
   } as unknown as Env;
   return { env, objects };
 }
@@ -106,81 +106,77 @@ test("release publication rejects bad authorization, unrelated paths, and incomp
   assert.equal((await handleCommerce(upload("releases/current.json", manifest, "application/json"), env))?.status, 409);
 });
 
-test("checkout carries the Screencast brand and returns to the private delivery flow", async () => {
+test("the sharing homepage links directly to the free installer on the product host", () => {
+  const home = renderHome();
+  assert.match(home, /href="https:\/\/screencast\.to\/api\/download"/);
+  assert.doesNotMatch(home, /\$29|one purchase|checkout/i);
+});
+
+test("old checkout pages cannot start a new payment", async () => {
+  const { env } = fakeEnv();
+  const dependencies = { stripeFactory: () => assert.fail("Unexpected Stripe request") };
+  const config = await handleCommerce(new Request("https://screencast.to/api/config"), env, dependencies);
+  assert.deepEqual(await config?.json(), { enabled: false, mode: null, price: null, downloadReady: false });
+  const checkout = await handleCommerce(new Request("https://screencast.to/api/checkout", {
+    method: "POST",
+  }), env, dependencies);
+  assert.equal(checkout?.status, 303);
+  assert.equal(checkout?.headers.get("Location"), "/#download");
+});
+
+test("free downloads follow the current release without a cookie, Stripe, or a version in the URL", async () => {
   const { env, objects } = fakeEnv();
-  env.CHECKOUT_ENABLED = "true";
-  env.STRIPE_COMPLIMENTARY_COUPON_ID = "PrivateComplimentaryCoupon";
+  env.STRIPE_SECRET_KEY = "";
+  env.STRIPE_PRICE_ID = "";
+  const download = (method = "GET") => handleCommerce(new Request("https://screencast.to/api/download", { method }),
+    env, { stripeFactory: () => assert.fail("Unexpected Stripe request") });
+
+  for (const version of ["3.0.0", "3.1.0"]) {
+    const bytes = new TextEncoder().encode(version);
+    const manifest = {
+      product: "screencast-mac", version, pathname: `releases/screencast-${version}.dmg`,
+      appcastPath: `releases/appcast-${version}.xml`, size: bytes.length, sha256,
+    };
+    objects.set("releases/current.json", { bytes: new TextEncoder().encode(JSON.stringify(manifest)) });
+    objects.set(manifest.pathname, { bytes, customMetadata: { sha256 } });
+    for (const method of ["GET", "HEAD"]) {
+      const response = (await download(method))!;
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("Content-Disposition"), `attachment; filename="screencast-${version}.dmg"`);
+      assert.equal(response.headers.get("Content-Type"), "application/x-apple-diskimage");
+      assert.equal(response.headers.get("Content-Length"), String(bytes.length));
+      assert.equal(response.headers.get("Set-Cookie"), null);
+      assert.equal(await response.text(), method === "HEAD" ? "" : version);
+    }
+  }
+});
+
+test("free downloads reject missing releases, invalid paths, and mismatched files", async () => {
+  const { env, objects } = fakeEnv();
+  const request = new Request("https://screencast.to/api/download?file=sharing-auth/private");
+  const unavailable = async () => assert.equal((await handleCommerce(request, env))?.status, 503);
+  await unavailable();
   const manifest = {
     product: "screencast-mac", version: "3.0.0", pathname: "releases/screencast-3.0.0.dmg",
     appcastPath: "releases/appcast-3.0.0.xml", size: 3, sha256,
   };
+  const bytes = new Uint8Array([1, 2, 3]);
+  objects.set("sharing-auth/private", { bytes, customMetadata: { sha256 } });
   objects.set("releases/current.json", {
-    bytes: new TextEncoder().encode(JSON.stringify(manifest)),
+    bytes: new TextEncoder().encode(JSON.stringify({ ...manifest, pathname: "sharing-auth/private" })),
   });
-
-  let checkoutParams: Record<string, unknown> | undefined;
-  const stripe = {
-    prices: {
-      async retrieve() {
-        return {
-          id: "price_current", active: true, type: "one_time", billing_scheme: "per_unit",
-          recurring: null, custom_unit_amount: null, transform_quantity: null, livemode: false,
-          unit_amount: 2900, currency: "usd", product: { active: true, deleted: false },
-        };
-      },
-    },
-    checkout: {
-      sessions: {
-        async create(params: Record<string, unknown>) {
-          checkoutParams = params;
-          return { url: "https://checkout.stripe.com/c/pay/cs_test_screencast" };
-        },
-      },
-    },
-  };
-  const response = await handleCommerce(new Request("https://screencast.to/api/checkout", {
-    method: "POST", headers: { Origin: "https://screencast.to", "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" },
-    body: JSON.stringify({ coupon: env.STRIPE_COMPLIMENTARY_COUPON_ID, allow_promotion_codes: true }),
-  }), env, { stripeFactory: () => stripe as unknown as import("stripe").default });
-
-  assert.equal(response?.status, 303);
-  assert.equal(response?.headers.get("Location"), "https://checkout.stripe.com/c/pay/cs_test_screencast");
-  assert.equal(checkoutParams?.mode, "payment");
-  assert.deepEqual(checkoutParams?.managed_payments, { enabled: false });
-  assert.equal(checkoutParams?.customer_creation, "always");
-  assert.equal(checkoutParams?.discounts, undefined);
-  assert.equal(checkoutParams?.allow_promotion_codes, undefined);
-  assert.equal(checkoutParams?.submit_type, "pay");
-  assert.deepEqual(checkoutParams?.line_items, [{ price: "price_current", quantity: 1 }]);
-  assert.deepEqual(checkoutParams?.metadata, { product: "screencast-mac" });
-  assert.deepEqual(checkoutParams?.branding_settings, {
-    background_color: "#f5f0e6",
-    border_style: "rectangular",
-    button_color: "#f0444d",
-    display_name: "Screencast.to",
-    font_family: "inter",
-    icon: { type: "url", url: "https://screencast.to/assets/icon.png" },
-  });
-  assert.deepEqual(checkoutParams?.custom_text, {
-    submit: { message: "One payment. No subscription. Includes signed updates for this edition." },
-    after_submit: { message: "After payment, you'll return to Screencast.to for your private Mac download." },
-  });
-  assert.deepEqual(checkoutParams?.payment_intent_data, { description: "Screencast.to for Mac" });
-  assert.equal(checkoutParams?.success_url,
-    "https://screencast.to/api/complete?session_id={CHECKOUT_SESSION_ID}");
-  assert.equal(checkoutParams?.cancel_url, "https://screencast.to/?checkout=cancelled");
+  await unavailable();
+  objects.set("releases/current.json", { bytes: new TextEncoder().encode(JSON.stringify(manifest)) });
+  await unavailable();
+  objects.set(manifest.pathname, { bytes, customMetadata: { sha256: "b".repeat(64) } });
+  await unavailable();
+  objects.set(manifest.pathname, { bytes: bytes.slice(0, 2), customMetadata: { sha256 } });
+  await unavailable();
 });
 
-test("only the approved full-discount order can unlock status and the private download", async () => {
-  const { env, objects } = fakeEnv();
+test("only the approved full-discount order can verify a complimentary purchase", async () => {
+  const { env } = fakeEnv();
   const coupon = "PrivateComplimentaryCoupon", id = "cs_test_1234567890123456";
-  const dmg = new Uint8Array([1, 2, 3]);
-  const manifest = {
-    product: "screencast-mac", version: "3.0.0", pathname: "releases/screencast-3.0.0.dmg",
-    appcastPath: "releases/appcast-3.0.0.xml", size: dmg.byteLength, sha256,
-  };
-  objects.set("releases/current.json", { bytes: new TextEncoder().encode(JSON.stringify(manifest)) });
-  objects.set(manifest.pathname, { bytes: dmg });
   const session = { id, mode: "payment", livemode: false, status: "complete", payment_status: "no_payment_required",
     payment_intent: null, amount_total: 0, amount_subtotal: 2900, total_details: { amount_discount: 2900 },
     discounts: [{ coupon: { id: coupon }, promotion_code: null }], metadata: { product: "screencast-mac" },
@@ -198,9 +194,6 @@ test("only the approved full-discount order can unlock status and the private do
       const status = (await call("status"))!;
       assert.equal(status.status, eligible ? 200 : 403);
       assert.deepEqual(await status.json(), { paid: eligible, pending: false, mode: "test" });
-      const download = (await call("download"))!;
-      assert.equal(download.status, eligible ? 200 : 403);
-      if (eligible) assert.deepEqual(new Uint8Array(await download.arrayBuffer()), dmg);
     }
   }
 });

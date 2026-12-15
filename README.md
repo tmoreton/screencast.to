@@ -6,10 +6,11 @@
 
 <p align="center">
   A local-first Mac screen recorder for demos, walkthroughs, and bug reports.<br>
-  Record the work. Skip the monthly bill.
+  Free to download and use on your Mac.
 </p>
 
 <p align="center">
+  <a href="https://screencast.to/api/download">Download for Mac</a> ·
   <a href="https://screencast.to">Website</a> ·
   <a href="https://screencast.to/bundle/">Bundle preview</a> ·
   <a href="SECURITY.md">Security</a> ·
@@ -18,10 +19,9 @@
 
 ![Screencast.to website and recorder preview](.github/assets/website.png)
 
-> **Distribution:** the website edition uses Stripe checkout, private signed
-> downloads, and Sparkle updates. Website purchasers can connect optional cloud
-> sharing to their Mac. The Mac App Store edition uses Apple's purchase and
-> update flow.
+> The free website edition includes local recording, optional temporary
+> sharing, and signed Sparkle updates. The Mac App Store edition uses
+> Apple's purchase and update flow.
 
 ## What it does
 
@@ -48,10 +48,9 @@ removal runs on your Mac. Switch formats while recording with **⌘⇧C**.
 | Mac app | Swift and SwiftUI, with ScreenCaptureKit and AVFoundation |
 | Product site | Static HTML, CSS, and JavaScript in `checkout/` |
 | Hosted service | One Cloudflare Worker in `worker/` |
-| Temporary sharing | Verified StoreKit or website purchases, 15-minute upload authorization, and lifecycle-managed R2 storage |
-| Direct sales | Stripe Checkout with purchaser-only downloads from private R2 storage |
-| Website purchase connection | Browser verification or email recovery, a one-use app callback, and an opaque grant stored in the Mac Keychain |
-| Purchase recovery email | Cloudflare Email Service through a native Worker binding and verified sending domain |
+| Temporary sharing | 15-minute upload tokens, size-bound upload URLs, and lifecycle-managed R2 storage |
+| Free download | The Worker streams the current signed Mac installer from private R2 storage |
+| Upload authorization | Anonymous tokens for the free website edition and StoreKit verification for the App Store edition |
 | Standalone updates | Sparkle 2 with an EdDSA-signed, token-gated private feed |
 | App Store updates | Apple-managed; the App Store target contains no Sparkle framework |
 
@@ -111,9 +110,8 @@ npm --prefix worker test
 npm --prefix worker run smoke
 ```
 
-Run `npm --prefix checkout start` for a safe static preview. It deliberately
-keeps checkout disabled. Use `npm --prefix worker run dev` when testing the
-Cloudflare APIs and static assets together.
+Run `npm --prefix checkout start` for a static preview with APIs disabled.
+Use `npm --prefix worker run dev` to test the Worker and static assets together.
 
 ## Distribution
 
@@ -121,9 +119,9 @@ Screencast.to has two independent release channels:
 
 - The **Mac App Store build** is sandboxed, uses Apple for purchases and
   updates, and may use the first-party temporary-sharing service.
-- The **website build** is Developer ID-signed and notarized, is sold through
-  Stripe as a one-time purchase, and receives signed Sparkle updates. Purchasers
-  can connect temporary sharing through the app's browser-based purchase flow.
+- The **website build** is free to download, Developer ID-signed, and
+  notarized. It receives signed Sparkle updates. The homepage always links
+  to the latest published installer.
 
 Pushing a valid `vMAJOR.MINOR.PATCH` tag starts the private standalone release
 workflow. It builds and notarizes the DMG, generates the signed appcast, and
@@ -137,28 +135,19 @@ Local release commands and required credentials are documented in
 
 ## Temporary sharing
 
-In the official website edition, choose **Connect sharing** in Screencast.
-The browser verifies the purchase cookie from Stripe checkout. If that cookie
-is missing, enter the checkout email to receive a short-lived, single-use
-purchase link. You can also [recover a website purchase](https://screencast.to/connect-sharing.html)
-to regain download access after changing browsers or clearing cookies.
-Recovery email uses Cloudflare Email Service and becomes available only after
-outbound sending is verified and explicitly enabled; see the
-[Worker setup](worker/README.md#website-purchase-recovery-email).
+Click the cloud icon beside a recording to upload it and copy a temporary
+link to the clipboard. Website version 3.3.0 or later uploads directly for
+free without a browser, account, or Keychain access. The app requests a
+15-minute anonymous token only when you choose to upload. The App Store
+edition uses an Apple-signed StoreKit proof for upload authorization.
 
-After verification, choose **Connect sharing**, then **Open Screencast** to
-finish connecting the requesting Mac. A one-use code is bound to that app's
-verification challenge and state. The Mac stores the resulting opaque sharing
-grant in Keychain and keeps 15-minute upload tokens in memory. Each token
-refresh rechecks the Stripe purchase and rejects refunded or disputed payments.
-**Disconnect this Mac** removes the saved grant and cached authorization.
+Anyone with the unlisted link can watch the recording. Uploaded videos are
+normally deleted within 24–48 hours. The local copy stays on your Mac.
 
-The App Store edition continues to verify its Apple-signed StoreKit purchase
-proof to obtain the same short-lived upload authorization. Neither flow needs
-a Screencast account or embeds a first-party upload credential in the app.
-Connecting never uploads a recording: uploads happen only when you explicitly
-choose **Upload**. Links are unlisted, accessible to anyone with the URL, and
-recordings are normally deleted within 24–48 hours by storage lifecycle rules.
+On website versions 3.2.0 and 3.2.1, if the browser opens, choose **Connect
+sharing**, then **Open Screencast** to continue the upload. You can
+[update for free](https://screencast.to/api/download) to skip the browser
+step. Website versions 3.1 and earlier require an update to share.
 
 ## Privacy and security
 

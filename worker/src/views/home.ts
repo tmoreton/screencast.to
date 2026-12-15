@@ -10,7 +10,7 @@ export function renderHome(): string {
 <meta name="theme-color" content="#fbfaee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#08090b" media="(prefers-color-scheme: dark)">
 <title>${BRAND} - Local-first Mac screen recorder</title>
-<meta name="description" content="Screencast.to is a paid, local-first Mac screen recorder. One purchase, no account, no subscription, with optional expiring share links and inspectable source.">
+<meta name="description" content="Download Screencast.to for free. Record your Mac screen with camera and audio, and keep your movies on your Mac.">
 <meta name="keywords" content="screen recorder, mac screen recording, local-first screen recorder, source available screen recorder, macOS, temporary video link">
 <meta name="author" content="Screencast.to">
 <meta name="robots" content="index, follow">
@@ -19,7 +19,7 @@ export function renderHome(): string {
 
 <meta property="og:site_name" content="Screencast.to">
 <meta property="og:title" content="Screencast.to - Local-first Mac screen recorder">
-<meta property="og:description" content="Useful software without another subscription. Record locally, share only when you choose, and use the app without an account.">
+<meta property="og:description" content="Free screen recording for Mac. Record locally, share only when you choose, and use the app without an account.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://screencast.to/">
 <meta property="og:image" content="${OG_IMAGE_URL}">
@@ -30,7 +30,7 @@ export function renderHome(): string {
 
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Screencast.to - Local-first Mac screen recorder">
-<meta name="twitter:description" content="A paid, local-first Mac recorder with no account, no subscription, and optional expiring share links.">
+<meta name="twitter:description" content="A free Mac screen recorder with local files and signed updates. No account required.">
 <meta name="twitter:image" content="${OG_IMAGE_URL}">
 
 ${THEME_SCRIPT}
@@ -613,7 +613,7 @@ ${THEME_SCRIPT}
           <path d="M8 0C3.58 0 0 3.67 0 8.19c0 3.62 2.29 6.69 5.47 7.77.4.08.55-.18.55-.39 0-.19-.01-.84-.01-1.53-2.01.38-2.53-.5-2.69-.96-.09-.23-.48-.96-.82-1.16-.28-.16-.68-.55-.01-.56.63-.01 1.08.59 1.23.83.72 1.24 1.87.89 2.33.68.07-.53.28-.89.51-1.09-1.78-.21-3.64-.91-3.64-4.03 0-.89.31-1.62.82-2.2-.08-.21-.36-1.04.08-2.17 0 0 .67-.22 2.2.84A7.38 7.38 0 0 1 8 3.95c.68 0 1.36.09 2 .27 1.53-1.06 2.2-.84 2.2-.84.44 1.13.16 1.96.08 2.17.51.58.82 1.31.82 2.2 0 3.13-1.87 3.82-3.65 4.03.29.26.54.75.54 1.52 0 1.09-.01 1.97-.01 2.24 0 .21.15.47.55.39A8.13 8.13 0 0 0 16 8.19C16 3.67 12.42 0 8 0Z"/>
         </svg>
       </a>
-      <span class="button primary disabled" aria-disabled="true">Mac App Store &middot; $29 &middot; Coming soon</span>
+      <a class="button primary" href="https://screencast.to/api/download">Free download</a>
     </div>
   </div>
 </nav>
@@ -622,15 +622,15 @@ ${THEME_SCRIPT}
   <section class="hero">
     <div class="wrap hero-grid">
       <div class="hero-copy-block">
-        <div class="eyebrow">One purchase &middot; local first &middot; no account &middot; Mac screen recorder</div>
-        <h1>Useful software without another subscription.</h1>
+        <div class="eyebrow">Free Mac screen recorder &middot; No account required</div>
+        <h1>Free screen recording for Mac.</h1>
         <p class="hero-copy">A focused Mac recorder for demos and bug reports. Your files stay on your Mac unless you choose to create a temporary share link.</p>
         <div class="cta-row">
-          <span class="button primary disabled" aria-disabled="true">Get on the Mac App Store &middot; $29 &middot; Coming soon</span>
+          <a class="button primary" href="https://screencast.to/api/download">Download for Mac ↓</a>
           <span class="button disabled" aria-disabled="true">Productivity Bundle &middot; Coming soon</span>
           <a class="button" href="${GITHUB_URL}" target="_blank" rel="noopener noreferrer">Inspect the source</a>
         </div>
-        <p class="fine-print">macOS 15+ &middot; Apple Silicon and Intel &middot; $29 one-time purchase &middot; No account</p>
+        <p class="fine-print">macOS 15+ &middot; Apple silicon and Intel &middot; Signed updates</p>
       </div>
 
       <div class="demo-stage" role="img" aria-label="Screencast.to recording workflow preview">
@@ -673,9 +673,9 @@ ${THEME_SCRIPT}
       </div>
       <div class="proof-grid">
         <div class="proof-item"><span>Local first</span><p>Recordings are files on your Mac before anything leaves the machine.</p></div>
-        <div class="proof-item"><span>One purchase</span><p>Buy the app once. There is no recurring subscription and no account to maintain.</p></div>
+        <div class="proof-item"><span>Free to record</span><p>Download the app and record without an account or a subscription.</p></div>
         <div class="proof-item"><span>Inspectable source</span><p>The macOS app and optional sharing service are published on GitHub so you can review how they work.</p></div>
-        <div class="proof-item"><span>Optional links</span><p>Upload only when needed. Shared videos are short-lived, and viewers do not need an account.</p></div>
+        <div class="proof-item"><span>Free temporary links</span><p>Upload a video for free in the website edition (3.2 or later). Anyone with the link can watch without signing in.</p></div>
       </div>
     </div>
   </section>
@@ -684,7 +684,7 @@ ${THEME_SCRIPT}
 <footer>
   <div class="wrap foot">
     <span>&copy; ${new Date().getFullYear()} ${BRAND}</span>
-    <span>Local first &middot; One purchase &middot; No subscription &middot; <a href="/privacy">Privacy</a> &middot; <a href="/support">Support</a> &middot; <a href="/third-party-licenses.txt">Licenses</a> &middot; <a href="${GITHUB_URL}" target="_blank" rel="noopener noreferrer">Source on GitHub</a></span>
+    <span>Local first &middot; Free to record &middot; <a href="/privacy">Privacy</a> &middot; <a href="/support">Support</a> &middot; <a href="/third-party-licenses.txt">Licenses</a> &middot; <a href="${GITHUB_URL}" target="_blank" rel="noopener noreferrer">Source on GitHub</a></span>
   </div>
 </footer>
 

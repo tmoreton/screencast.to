@@ -2,13 +2,12 @@
 
 Screencast.to combines a local-first macOS application with one Cloudflare
 service. The hosted service is optional for recording and required only for
-temporary sharing, direct purchases, private downloads, and standalone
-updates.
+temporary sharing, installer downloads, and standalone updates.
 
 ## Production topology
 
-- `screencast.to` serves the product site, Stripe commerce endpoints,
-  purchaser downloads, website purchase connection, and Sparkle update delivery.
+- `screencast.to` serves the product site, free Mac downloads, website upload
+  tokens, and Sparkle updates.
 - `www.screencast.to` redirects permanently to the apex domain.
 - `share.screencast.to` serves entitlement verification, temporary-upload
   authorization, viewer pages, privacy information, and support information.
@@ -16,8 +15,7 @@ updates.
 - A separate private `screencast-releases` R2 bucket stores versioned DMGs,
   appcasts, and `releases/current.json`. Short-lived connection and recovery
   tickets use its separate `sharing-auth/` prefix.
-- Cloudflare Email Service delivers requested website-purchase recovery emails
-  through a native Worker binding restricted to the configured sender.
+- The legacy purchase recovery email binding is inactive in free sharing mode.
 
 Cloudflare is authoritative for DNS. Static product-site assets are packaged
 with the Worker; release objects are never published as static assets.
@@ -43,46 +41,34 @@ lifecycle removes the recording, normally within 24–48 hours.
 
 ### Website edition
 
-The standalone target is Developer ID-signed and notarized. Stripe Checkout
-creates one-time purchases for an allowlisted price. A successful return stores
-the Checkout session reference in a 30-day, secure, host-only, HttpOnly cookie.
-Every status or download request revalidates the session with Stripe before the
-Worker streams the current DMG from private R2 storage.
+The standalone target is Developer ID-signed and notarized. The public
+`/api/download` endpoint streams only the DMG named by the current release
+manifest, after checking its size and checksum metadata. Downloads require
+no payment, cookie, or account.
 
-For optional uploads, the app opens the website's purchase-connection page with
-a random state and an S256 PKCE challenge. The Worker verifies the purchase and
-returns a short-lived code bound to that app connection. Redemption requires
-the matching verifier and consumes the code with an atomic conditional R2
-write. The app stores the resulting opaque sharing credential in macOS Keychain;
-it does not contain a shared upload password or a Stripe credential.
+With `FREE_WEBSITE_SHARING=true`, the Worker issues anonymous upload tokens.
+Starting in website version 3.3.0, the Mac sends `{}` as JSON to
+`POST /api/sharing/anonymous` only after the user chooses to upload.
+The response contains a signed 15-minute bearer token and its expiration.
+No browser, Keychain, or purchase verification is involved. The Worker
+rate-limits token issuance and `POST /sign` separately. Signing requires
+the bearer token and returns the same size-bound R2 upload URL and
+temporary viewing link as for App Store clients.
 
-The sharing credential encrypts the purchase reference using a purpose-specific
-key derived from the server-only signing secret. It lasts one year and is
-renewed when exchanged for an anonymous 15-minute upload token. Each exchange
-rechecks the Stripe product, price, quantity, payment mode, and underlying
-charge, rejecting refunded, partially refunded, and disputed purchases. The
-upload token uses the same `/sign` and size-bound R2 upload path as the App Store
-edition. A payment becoming ineligible prevents renewal; already issued upload
-tokens remain valid until their short expiry.
-
-When the browser cookie is missing, the purchaser can request an email to the
-address used at checkout. Responses do not disclose whether a purchase matched.
-The single-use recovery link restores the browser purchase cookie, after which
-the app completes its PKCE connection. Connection and recovery tickets expire
-after 15 minutes; expired records are removed as new tickets are created. Cookie
-expiry does not disconnect a Mac that already holds a valid Keychain credential.
-Recovery remains disabled until the Workers Paid account and outbound sending
-domain are ready and `PURCHASE_EMAIL_ENABLED=true`. It uses Email Sending for
-arbitrary customer recipients; Email Routing's verified-destination facility
-alone is insufficient. Domain setup adds outbound bounce/authentication records
-while preserving existing apex MX and incoming forwarding. Configuration is in
-[`worker/README.md`](../worker/README.md#website-purchase-recovery-email).
+Versions 3.2.0 and 3.2.1 still use a browser connection with random state
+and an S256 PKCE challenge. The Worker issues a single-use code valid for
+15 minutes. Redemption requires the matching verifier and consumes the code
+with an atomic conditional R2 write. These versions keep an encrypted grant
+in Keychain for up to a year. Each renewal returns a fresh grant and a
+15-minute upload token. Renewing a valid production grant in free mode
+removes the purchase reference. Versions 3.1 and earlier require an update
+to share.
 
 Official standalone builds use Sparkle 2. The appcast and update archive require
 a dedicated bearer token and remain protected by Sparkle's EdDSA signature,
 Developer ID signing, and Apple notarization. The embedded bearer token is an
 access gate for official binaries, not DRM or a per-device license. It is
-separate from purchase-linked upload authorization and is never accepted as an
+separate from website upload authorization and is never accepted as an
 upload credential.
 
 ## Release publishing
@@ -95,16 +81,15 @@ Pushing a valid `vMAJOR.MINOR.PATCH` tag runs the private release workflow:
 4. Upload the immutable versioned DMG and appcast through `/api/publish`.
 5. Validate their metadata and publish `releases/current.json` last.
 
-Checkout can be enabled only when `CHECKOUT_ENABLED=true`, an allowlisted
-Stripe price is available, and the current-release manifest is valid.
+Once the manifest is published, the same homepage link serves the new installer.
 
 ## Public-source boundary
 
 Public builds keep first-party sharing disabled. A developer may use
 `self-hosted` mode only with a distinct Worker name, routes, bucket, and static
-token they control. The canonical deployment accepts short-lived upload tokens
-issued after StoreKit or website-purchase verification and refuses the
-self-hosted bypass secret.
+token they control. The canonical signing endpoint accepts short-lived
+tokens issued through the anonymous website route, a legacy website
+connection, or StoreKit verification. It rejects the self-hosted secret.
 
 Production secrets belong in Cloudflare Worker secrets, GitHub Actions secrets,
 or ignored local environment files. None are required to inspect, build, or

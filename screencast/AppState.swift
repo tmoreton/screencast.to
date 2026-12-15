@@ -82,8 +82,6 @@ final class AppState {
     /// Per-recording upload state, keyed by local file path. Saved links are
     /// presented as fresh for one day; lifecycle deletion may take another day.
     var uploads: [String: UploadState] = [:]
-    let websiteSharing = WebsiteSharingManager.shared
-    var sharingConnectionError: String?
     private static let uploadsKey = "screencast.uploads.v1"
     /// The app forgets a shared link after one day. The R2 lifecycle starts
     /// deletion around then, but physical deletion may take another day.
@@ -900,16 +898,9 @@ final class AppState {
             return
         }
         uploads[path] = .uploading(0)
-        if UploadConfig.sharingMode == .website, !websiteSharing.isConnected {
-            dismissMenuPopover()
-        }
         Task { [weak self] in
             let client = UploadClient()
             do {
-                if UploadConfig.sharingMode == .website,
-                   !WebsiteSharingManager.shared.isConnected {
-                    try await WebsiteSharingManager.shared.connect()
-                }
                 let publicURL = try await client.upload(fileURL: url) { progress in
                     self?.uploads[path] = .uploading(progress)
                 }
@@ -919,38 +910,8 @@ final class AppState {
                 self.persistUploads()
                 self.copyLink(publicURL)
             } catch {
-                if let sharingError = error as? WebsiteSharingError, case .cancelled = sharingError {
-                    self?.uploads[path] = .idle
-                } else {
-                    self?.uploads[path] = .failed(error.localizedDescription)
-                    if UploadConfig.sharingMode == .website {
-                        self?.sharingConnectionError = error.localizedDescription
-                    }
-                }
+                self?.uploads[path] = .failed(error.localizedDescription)
             }
-        }
-    }
-
-    func connectWebsiteSharing() {
-        guard !isBusy, !websiteSharing.isConnecting else { return }
-        sharingConnectionError = nil
-        dismissMenuPopover()
-        Task { [weak self] in
-            do {
-                try await WebsiteSharingManager.shared.connect()
-            } catch {
-                if let sharingError = error as? WebsiteSharingError, case .cancelled = sharingError { return }
-                self?.sharingConnectionError = error.localizedDescription
-            }
-        }
-    }
-
-    func disconnectWebsiteSharing() {
-        guard !isBusy, !websiteSharing.isConnecting else { return }
-        do {
-            try websiteSharing.disconnect()
-        } catch {
-            sharingConnectionError = error.localizedDescription
         }
     }
 

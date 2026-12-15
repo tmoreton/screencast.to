@@ -13,7 +13,7 @@ export function renderSupport(): string {
 <meta name="theme-color" content="#f7f4ef" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0c0d0f" media="(prefers-color-scheme: dark)">
 <title>Support — ${BRAND}</title>
-<meta name="description" content="Help with recording, permissions, optional sharing, privacy, and App Store purchases in Screencast.to.">
+<meta name="description" content="Help with recording, permissions, optional sharing, privacy, and purchases in Screencast.to.">
 <meta name="robots" content="index, follow">
 <link rel="canonical" href="https://screencast.to/support">
 <link rel="icon" href="${FAVICON_HREF}">
@@ -253,7 +253,8 @@ ${THEME_SCRIPT}
 
     <section class="support-card">
       <h2>Local files and optional sharing</h2>
-      <p>Recordings are saved locally first. Uploading is a separate, explicit action that creates a temporary link; uploads are normally deleted within 24–48 hours.</p>
+      <p>Recordings stay on your Mac unless you choose to upload one. Click the cloud icon next to a recording to upload it and copy a temporary link. Uploaded videos are normally deleted within 24–48 hours.</p>
+      <p>Website version 3.3.0 or later uploads directly for free without a browser or sign-in. In 3.2.0 or 3.2.1, if your browser opens, choose <strong>Connect sharing</strong>, then <strong>Open Screencast</strong>. <a href="https://screencast.to/api/download">Update for free</a> to skip this step. Website versions 3.1 and earlier require an update to share.</p>
       <p>If sharing fails, confirm that the Mac is online and retry. The App Store build verifies an anonymous Apple-signed purchase proof for access to the official sharing service, but it does not create a ${BRAND} account.</p>
     </section>
 
