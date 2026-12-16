@@ -11,7 +11,6 @@ const publicPages = new Set([
   'index.html', 'confirmation.html', 'confirmation.js',
   'connect-sharing.html', 'connect-sharing.js', 'sharing-pending.js',
   'styles.css', 'support.html', 'robots.txt', 'sitemap.xml',
-  'bundle/index.html',
 ]);
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
@@ -43,11 +42,14 @@ export const server = createServer(async (request, response) => {
       return response.end();
     }
     if (!['GET', 'HEAD'].includes(request.method)) return finish(response, 405, 'Method not allowed.');
+    if (['/bundle', '/bundle/', '/bundle/index.html'].includes(url.pathname)) {
+      response.writeHead(308, { Location: '/' });
+      return response.end();
+    }
     let pathname = decodeURIComponent(url.pathname).replace(/^\/+/, '');
     if (pathname.includes('\\') || pathname.split('/').some((part) => part === '..' || part === '.' || part.startsWith('.'))) return finish(response, 404, 'Not found.');
     if (!pathname) pathname = 'index.html';
     if (pathname === 'support') pathname = 'support.html';
-    if (pathname === 'bundle' || pathname === 'bundle/') pathname = 'bundle/index.html';
     if (pathname === 'policies' || pathname === 'policies/') pathname = 'policies/index.html';
     const filename = resolve(root, pathname);
     if (!filename.startsWith(root + sep) ||

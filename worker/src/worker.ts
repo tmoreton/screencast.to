@@ -91,6 +91,9 @@ export default {
       if (isRead && url.pathname === "/privacy") {
         return new Response(null, { status: 308, headers: { Location: "/policies/#privacy" } });
       }
+      if (isRead && ["/bundle", "/bundle/", "/bundle/index.html"].includes(url.pathname)) {
+        return new Response(null, { status: 308, headers: { Location: "/" } });
+      }
       if (isRead && url.pathname === "/support.html") {
         // Serve the legacy URL directly for browsers that cached the old redirect.
         url.pathname = "/support";

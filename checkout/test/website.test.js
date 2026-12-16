@@ -12,12 +12,20 @@ test('the homepage offers the current free installer directly without checkout o
   assert.match(index.match(/<section [^>]*id="download".*?<\/section>/s)?.[0] ?? '', download);
   assert.match(index, /free screen recorder for mac/i);
   assert.doesNotMatch(index, /checkout|data-price|#buy|\$29|stripe|one payment|href="[^"]+\.dmg|github\.com\/[^" ]+\/releases/i);
-  assert.match(index, /href="\/bundle\/"/);
-  assert.doesNotMatch(index, /id="bundle"/);
+  assert.doesNotMatch(index, /\bbundle\b|yaprflow/i);
+});
+
+test('the tour and support page show where to find the teleprompter and share a recording', async () => {
+  for (const name of ['index.html', 'support.html']) {
+    const html = await readFile(new URL(`../${name}`, import.meta.url), 'utf8');
+    assert.match(html, /Recording settings.{0,140}teleprompter/i, name);
+    assert.match(html, /Upload &amp; Copy Link/i, name);
+    assert.match(html, /Link copied to clipboard/i, name);
+  }
 });
 
 test('supporting pages use the same free download with no payment step', async () => {
-  for (const name of ['bundle/index.html', 'support.html', 'policies/index.html', 'connect-sharing.html', 'confirmation.html']) {
+  for (const name of ['support.html', 'policies/index.html', 'connect-sharing.html', 'confirmation.html']) {
     const html = await readFile(new URL(`../${name}`, import.meta.url), 'utf8');
     assert.match(html, /href="\/api\/download"/, name);
     assert.doesNotMatch(html, /#buy|\$29|\/api\/checkout|private download/i, name);
@@ -33,11 +41,10 @@ test('confirmation offers a download before checking any existing purchase for s
   assert.equal(purchasePresentation({}, 502).state, 'error');
 });
 
-test('bundle preview lives on a dedicated page with real product branding and no premature sale claim', async () => {
-  const bundle = await readFile(new URL('../bundle/index.html', import.meta.url), 'utf8');
-  assert.match(bundle, /Productivity Bundle/);
-  assert.match(bundle, /YAPRFLOW/);
-  assert.match(bundle, /yaprflow-mark\.svg/);
-  assert.match(bundle, /NOT FOR SALE YET/);
-  assert.doesNotMatch(bundle, /action="\/api\/checkout"/);
+test('retired bundle pages stay out of site navigation, policies, and search results', async () => {
+  for (const name of ['index.html', 'support.html', 'policies/index.html', 'connect-sharing.html', 'confirmation.html', 'sitemap.xml']) {
+    const html = await readFile(new URL(`../${name}`, import.meta.url), 'utf8');
+    assert.doesNotMatch(html, /\/bundle\b|productivity bundle|yaprflow/i, name);
+  }
+  await assert.rejects(readFile(new URL('../bundle/index.html', import.meta.url)), { code: 'ENOENT' });
 });

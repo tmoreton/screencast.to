@@ -109,7 +109,7 @@ test("release publication rejects bad authorization, unrelated paths, and incomp
 test("the sharing homepage links directly to the free installer on the product host", () => {
   const home = renderHome();
   assert.match(home, /href="https:\/\/screencast\.to\/api\/download"/);
-  assert.doesNotMatch(home, /\$29|one purchase|checkout/i);
+  assert.doesNotMatch(home, /\$29|one purchase|checkout|productivity bundle|\/bundle\//i);
 });
 
 test("old checkout pages cannot start a new payment", async () => {

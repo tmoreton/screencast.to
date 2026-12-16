@@ -88,6 +88,11 @@ expect_status sign 401 "$sign_status"
 expect_status entitlement 401 "$entitlement_status"
 expect_status oversized-entitlement 413 "$oversized_status"
 
+for retired_page in bundle bundle/ bundle/index.html; do
+  redirect="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$smoke_base_url/$retired_page")"
+  expect_status "$retired_page" "308 $smoke_base_url/" "$redirect"
+done
+
 for support_page in support support.html; do
   support_status="$(curl -sS -o "$smoke_tmp_dir/support.html" -w '%{http_code}' \
     "$smoke_base_url/$support_page")"

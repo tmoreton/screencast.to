@@ -238,17 +238,6 @@ ${THEME_SCRIPT}
   .button.primary:hover {
     background: var(--accent-strong);
   }
-  .button.disabled {
-    border-color: var(--line);
-    background: var(--surface-soft);
-    color: var(--muted);
-    box-shadow: none;
-    cursor: default;
-  }
-  .button.disabled:hover {
-    border-color: var(--line);
-    background: var(--surface-soft);
-  }
   .theme-icon {
     width: 19px;
     height: 19px;
@@ -627,7 +616,6 @@ ${THEME_SCRIPT}
         <p class="hero-copy">A focused Mac recorder for demos and bug reports. Your files stay on your Mac unless you choose to create a temporary share link.</p>
         <div class="cta-row">
           <a class="button primary" href="https://screencast.to/api/download">Download for Mac ↓</a>
-          <span class="button disabled" aria-disabled="true">Productivity Bundle &middot; Coming soon</span>
           <a class="button" href="${GITHUB_URL}" target="_blank" rel="noopener noreferrer">Inspect the source</a>
         </div>
         <p class="fine-print">macOS 15+ &middot; Apple silicon and Intel &middot; Signed updates</p>
@@ -655,7 +643,7 @@ ${THEME_SCRIPT}
             <div class="record-button">Start Recording</div>
             <div class="share-row">
               <span class="share-dot"></span>
-              <span>Screencast 2.0.1.mov</span>
+              <span>Product demo.mov</span>
               <span class="share-link">Upload</span>
             </div>
           </div>
