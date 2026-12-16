@@ -6,12 +6,22 @@ import { purchasePresentation } from '../confirmation.js';
 
 test('the homepage offers the current free installer directly without checkout or scripts', async () => {
   const index = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  const download = /<a [^>]*href="\/api\/download"/;
+  const download = /<a [^>]*href="\/downloads\/4\.0\.0\/Screencast\.dmg"/;
+  assert.match(index, /Screencast 4\.0 preview/i);
+  assert.match(index, /href="\/api\/download">Download stable version 3\.5/);
+  assert.match(index, /preview requires manual updates/);
+  assert.doesNotMatch(index, /signed updates|automatic updates/i);
+  for (const view of ['recorder', 'setup', 'controls', 'review']) {
+    const src = 'assets/v4/' + view + '.png';
+    assert.ok(index.includes('src="/' + src + '"'));
+    const png = await readFile(new URL('../' + src, import.meta.url));
+    assert.equal(png.readUInt32BE(16), 880);
+  }
   assert.match(index.match(/<nav\b.*?<\/nav>/s)?.[0] ?? '', download);
   assert.match(index.match(/<section class="hero .*?<\/section>/s)?.[0] ?? '', download);
   assert.match(index.match(/<section [^>]*id="download".*?<\/section>/s)?.[0] ?? '', download);
   assert.match(index, /free screen recorder for mac/i);
-  assert.doesNotMatch(index, /checkout|data-price|#buy|\$29|stripe|one payment|href="[^"]+\.dmg|github\.com\/[^" ]+\/releases/i);
+  assert.doesNotMatch(index, /checkout|data-price|#buy|\$29|stripe|one payment|github\.com\/[^" ]+\/releases/i);
   assert.doesNotMatch(index, /\bbundle\b|yaprflow/i);
 });
 
@@ -24,9 +34,12 @@ test('the tour and support page show where to find the teleprompter and share a 
   }
 });
 
-test('supporting pages use the same free download with no payment step', async () => {
+test('support and policies offer both versions and preserve legacy download links', async () => {
   for (const name of ['support.html', 'policies/index.html', 'connect-sharing.html', 'confirmation.html']) {
     const html = await readFile(new URL(`../${name}`, import.meta.url), 'utf8');
+    if (name === 'support.html' || name === 'policies/index.html') {
+      assert.match(html, /href="\/downloads\/4\.0\.0\/Screencast\.dmg"/, name);
+    }
     assert.match(html, /href="\/api\/download"/, name);
     assert.doesNotMatch(html, /#buy|\$29|\/api\/checkout|private download/i, name);
   }

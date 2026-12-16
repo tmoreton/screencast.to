@@ -28,9 +28,17 @@ packages that directory as Cloudflare static assets.
 
 ## Production flow
 
-The homepage links directly to `/api/download`. The Worker reads
+The homepage offers the notarized 4.0 Mac preview at
+`/downloads/4.0.0/Screencast.dmg`. The Worker reads the pinned disk image from
+`releases/desktop/4.0.0/<sha256>/Screencast.dmg` in the existing release bucket.
+Before publishing another preview, verify the stapled disk image, upload it
+under a new version and hash, and update the exact path, size and digest in
+`worker/src/commerce.ts` and its tests. Compare the public download with the
+original after deployment. Preview builds require manual updates.
+
+The stable 3.x download remains at `/api/download`. The Worker reads
 `releases/current.json` from the private release bucket and streams the
-current Mac installer for free. The link works without JavaScript, cookies,
+current stable Mac installer for free. The link works without JavaScript, cookies,
 or a Stripe session. Older checkout forms redirect to the download section.
 
 Starting in website version 3.3.0, the Mac app requests an anonymous
@@ -38,9 +46,9 @@ Starting in website version 3.3.0, the Mac app requests an anonymous
 to upload a recording. This requires no browser or Keychain access.
 Versions 3.2.0 and 3.2.1 still use `/connect-sharing.html` to return a
 single-use code to the requesting Mac. The confirmation page still offers
-the same installer to visitors following past orders.
+the stable installer to visitors following past orders.
 
-Official standalone builds use `/api/appcast` and `/api/update/<file>` for
+Stable 3.x website builds use `/api/appcast` and `/api/update/<file>` for
 token-gated Sparkle updates. Apple handles Mac App Store updates.
 
 ## Private release publishing

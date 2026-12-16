@@ -233,11 +233,32 @@ async function publishRelease(request: Request, env: Env): Promise<Response> {
 export async function handleCommerce(request: Request, env: Env,
   dependencies: CommerceDependencies = {}): Promise<Response | null> {
   const url = new URL(request.url);
-  if (!url.pathname.startsWith("/api/")) return null;
   const logger = dependencies.logger || console;
   const report = (message: string, error: unknown) =>
     logger.error(message, (error as { type?: string; name?: string })?.type ||
       (error as { name?: string })?.name || "unknown");
+
+  // Pin the signed, stapled Tauri image separately from the legacy Sparkle manifest.
+  // Publish the exact DMG under its SHA-256 key before deploying a new link.
+  if (url.pathname === "/downloads/4.0.0/Screencast.dmg") {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return privateResponse(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+    }
+    const sha256 = "58d485239c6be00ef9a5f4a97d962dab769e815d1e7716455ad10e26362da280";
+    const key = `releases/desktop/4.0.0/${sha256}/Screencast.dmg`;
+    try {
+      const object = request.method === "HEAD" ? await env.RELEASES.head(key) : await env.RELEASES.get(key);
+      if (!object || object.size !== 10_006_087 ||
+          (object.customMetadata?.sha256 !== undefined && object.customMetadata.sha256 !== sha256)) {
+        return privateResponse(null, { status: 503 });
+      }
+      return objectResponse(object, "application/x-apple-diskimage", "Screencast.dmg");
+    } catch (error) {
+      report("Desktop download failed:", error);
+      return privateResponse(null, { status: 502 });
+    }
+  }
+  if (!url.pathname.startsWith("/api/")) return null;
 
   if (url.pathname === "/api/publish" && request.method === "PUT") {
     try { return await publishRelease(request, env); }

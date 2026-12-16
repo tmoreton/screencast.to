@@ -39,7 +39,9 @@ is used by this App Store verification path.
 
 ### Website uploads
 
-The public `/api/download` endpoint serves the current installer. The
+The public `/api/download` endpoint serves the stable 3.x installer. The
+4.0 preview has a [separate versioned route](../checkout/README.md#production-flow)
+to keep its download independent of Sparkle. The
 canonical service enables `FREE_WEBSITE_SHARING=true`. Starting in website
 version 3.3.0, uploads require no account, purchase, browser, or Keychain
 access.

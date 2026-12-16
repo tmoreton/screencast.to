@@ -124,6 +124,57 @@ test("old checkout pages cannot start a new payment", async () => {
   assert.equal(checkout?.headers.get("Location"), "/#download");
 });
 
+const desktopPath = "https://screencast.to/downloads/4.0.0/Screencast.dmg";
+const desktopHash = "58d485239c6be00ef9a5f4a97d962dab769e815d1e7716455ad10e26362da280";
+const desktopKey = `releases/desktop/4.0.0/${desktopHash}/Screencast.dmg`;
+const desktopSize = 10_006_087;
+
+test("the 4.0 Mac installer streams only the pinned image without reading the Sparkle manifest", async () => {
+  const { env, objects } = fakeEnv();
+  objects.set(desktopKey, { bytes: new Uint8Array(desktopSize) });
+  const read = env.RELEASES.get.bind(env.RELEASES);
+  const head = env.RELEASES.head.bind(env.RELEASES);
+  const calls: string[] = [];
+  const traced = { ...env, RELEASES: {
+    get(key: string) { calls.push("get " + key); return read(key); },
+    head(key: string) { calls.push("head " + key); return head(key); },
+  } } as Env;
+  for (const method of ["GET", "HEAD"]) {
+    const request = new Request(desktopPath + "?file=sharing-auth/private", { method });
+    const response = (await handleCommerce(request, traced))!;
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("Content-Disposition"), 'attachment; filename="Screencast.dmg"');
+    assert.equal(response.headers.get("Content-Type"), "application/x-apple-diskimage");
+    assert.equal(response.headers.get("Content-Length"), String(desktopSize));
+    assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
+    assert.equal((await response.arrayBuffer()).byteLength, method === "HEAD" ? 0 : desktopSize);
+  }
+  assert.deepEqual(calls, ["get " + desktopKey, "head " + desktopKey]);
+});
+
+test("the 4.0 Mac installer rejects missing and mismatched objects, other names and writes", async () => {
+  const { env, objects } = fakeEnv();
+  const unavailable = async () => {
+    for (const method of ["GET", "HEAD"]) {
+      const response = (await handleCommerce(new Request(desktopPath, { method }), env))!;
+      assert.equal(response.status, 503);
+      assert.equal(response.headers.has("Content-Disposition"), false);
+      assert.equal(response.body, null);
+    }
+  };
+  await unavailable();
+  objects.set(desktopKey, { bytes: new Uint8Array([1]) });
+  await unavailable();
+  objects.set(desktopKey, { bytes: new Uint8Array(desktopSize), customMetadata: { sha256 } });
+  await unavailable();
+  for (const name of ["Screencast.zip", "other.dmg", "Screencast.dmg/subpath", "sharing-auth%2Fprivate"]) {
+    assert.equal(await handleCommerce(new Request(new URL(name, desktopPath)), env), null);
+  }
+  const write = await handleCommerce(new Request(desktopPath, { method: "PUT" }), env);
+  assert.equal(write?.status, 405);
+  assert.equal(write?.headers.get("Allow"), "GET, HEAD");
+});
+
 test("free downloads follow the current release without a cookie, Stripe, or a version in the URL", async () => {
   const { env, objects } = fakeEnv();
   env.STRIPE_SECRET_KEY = "";
