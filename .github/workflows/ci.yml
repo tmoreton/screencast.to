@@ -21,6 +21,9 @@ jobs:
       - name: Check Presenter compositing and framing
         if: matrix.scheme == 'screencast' && matrix.configuration == 'Debug'
         run: scripts/check-presenter.sh
+      - name: Check display selection, recording geometry and zoom
+        if: matrix.scheme == 'screencast' && matrix.configuration == 'Debug'
+        run: scripts/check-displays.sh
       - name: Check anonymous Mac uploads
         if: matrix.scheme == 'screencast' && matrix.configuration == 'Debug'
         run: scripts/check-website-sharing.sh

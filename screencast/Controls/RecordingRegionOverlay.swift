@@ -7,41 +7,41 @@ final class RecordingRegionOverlay {
 
     /// `rect` is in display points, top-left origin (same convention as
     /// `SCStreamConfiguration.sourceRect`). When `recording` is true the
-    /// surround is dimmed and a REC badge is shown; otherwise it's a calm
+    /// surround is dimmed and a recording badge is shown; otherwise it's a calm
     /// outline marking the selected area.
-    func show(rect: CGRect, recording: Bool) {
+    func show(rect: CGRect, recording: Bool, on screen: NSScreen) {
         hide()
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
 
-        // Convert top-left display coords → bottom-left AppKit coords.
-        let appkitRect = NSRect(
-            x: rect.minX,
-            y: screen.frame.height - rect.maxY,
-            width: rect.width,
-            height: rect.height
-        )
-
+        // Use global coordinates for the panel and local coordinates for its content.
         let panel = NSPanel(
             contentRect: screen.frame,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
-            defer: false,
-            screen: screen
+            defer: false
         )
-        panel.level = .floating
+        panel.setFrame(screen.frame, display: false)
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+        panel.hidesOnDeactivate = false
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
-        panel.sharingType = .none  // exclude from screen capture
+        panel.sharingType = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
 
-        let view = RegionOutlineView(frame: NSRect(origin: .zero, size: screen.frame.size))
-        view.configure(rect: appkitRect, recording: recording)
+        let bounds = NSRect(origin: .zero, size: screen.frame.size)
+        let view = RegionOutlineView(frame: bounds)
+        let appkitRect = CaptureDisplay.globalRect(region: rect, in: bounds)
+        let visible = screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
+        view.configure(rect: appkitRect, visible: visible, recording: recording)
         panel.contentView = view
 
         self.window = panel
         panel.orderFrontRegardless()
+    }
+
+    func setPaused(_ paused: Bool) {
+        (window?.contentView as? RegionOutlineView)?.setPaused(paused)
     }
 
     func hide() {
@@ -89,7 +89,7 @@ private final class RegionOutlineView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func configure(rect: NSRect, recording: Bool) {
+    func configure(rect: NSRect, visible: NSRect, recording: Bool) {
         let outline = rect.insetBy(dx: -1, dy: -1)
         let path = CGPath(rect: outline, transform: nil)
         border.path = path
@@ -101,22 +101,33 @@ private final class RegionOutlineView: NSView {
             mask.addRect(bounds)
             mask.addRect(rect)
             dimLayer.path = mask
-            border.strokeColor = NSColor.systemRed.cgColor
-            addPulse()
+            setPaused(false)
         } else {
             // Idle: just an outline marking the selected area, no dimming.
             dimLayer.path = nil
             border.strokeColor = NSColor.systemBlue.cgColor
             border.removeAnimation(forKey: "pulse")
+            badge.attributedStringValue = Self.badgeText("Recording area", color: .systemBlue)
         }
 
-        badge.attributedStringValue = Self.badgeText(recording: recording)
         badge.sizeToFit()
         let bw = badge.frame.width + 14
         let bh = badge.frame.height + 6
         var by = rect.maxY + 6
-        if by + bh > bounds.maxY { by = rect.maxY - bh - 6 }
-        badge.frame = NSRect(x: rect.minX, y: by, width: bw, height: bh)
+        if by + bh > visible.maxY {
+            let below = rect.minY - bh - 6
+            by = below >= visible.minY ? below : rect.maxY - bh - 6
+        }
+        let frame = NSRect(x: rect.minX, y: by, width: bw, height: bh)
+        badge.frame = RecordingOverlayLayout.clamped(frame, to: visible)
+    }
+
+    func setPaused(_ paused: Bool) {
+        let color: NSColor = paused ? .systemOrange : .systemRed
+        border.strokeColor = color.cgColor
+        border.removeAnimation(forKey: "pulse")
+        if !paused && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { addPulse() }
+        badge.attributedStringValue = Self.badgeText(paused ? "Paused" : "Recording", color: color)
     }
 
     private func addPulse() {
@@ -129,13 +140,13 @@ private final class RegionOutlineView: NSView {
         border.add(pulse, forKey: "pulse")
     }
 
-    private static func badgeText(recording: Bool) -> NSAttributedString {
+    private static func badgeText(_ text: String, color: NSColor) -> NSAttributedString {
         let result = NSMutableAttributedString()
         let dot = NSAttributedString(string: "● ", attributes: [
-            .foregroundColor: recording ? NSColor.systemRed : NSColor.systemBlue,
+            .foregroundColor: color,
             .font: NSFont.systemFont(ofSize: 11, weight: .bold)
         ])
-        let label = NSAttributedString(string: recording ? "REC · recording this area" : "Recording area", attributes: [
+        let label = NSAttributedString(string: text, attributes: [
             .foregroundColor: NSColor.white,
             .font: NSFont.systemFont(ofSize: 11, weight: .semibold)
         ])

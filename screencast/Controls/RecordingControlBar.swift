@@ -7,7 +7,8 @@ import QuartzCore
 /// everything reads as one unit.
 @MainActor
 protocol RecordingControlsHost: AnyObject {
-    func showControls(onStop: @escaping () -> Void,
+    func showControls(on screen: NSScreen,
+                      onStop: @escaping () -> Void,
                       onPauseResume: @escaping () -> Void,
                       onCycleFormat: @escaping () -> Void)
     func hideControls()
@@ -22,6 +23,7 @@ protocol RecordingControlsHost: AnyObject {
 @MainActor
 final class RecordingControlBar: NSView {
     static let contentSize = NSSize(width: 250, height: 44)
+    static let windowLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
 
     var onStop: (() -> Void)?
     var onPauseResume: (() -> Void)?
@@ -63,11 +65,13 @@ final class RecordingControlBar: NSView {
         zoomBadge?.isHidden = true
 
         stopButton?.toolTip = "Cancel recording"
+        stopButton?.setAccessibilityLabel("Cancel recording")
         pauseButton?.isEnabled = false
         formatButton?.isEnabled = false
         pauseButton?.image = NSImage(systemSymbolName: "timer", accessibilityDescription: "Countdown")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 14, weight: .bold))
-        pauseButton?.toolTip = "Recording starts after countdown"
+        pauseButton?.toolTip = seconds > 0 ? "Recording starts after countdown" : "Preparing to record"
+        pauseButton?.setAccessibilityLabel(pauseButton?.toolTip)
         timeLabel?.textColor = .systemYellow
         updateCountdown(seconds: seconds)
 
@@ -87,6 +91,7 @@ final class RecordingControlBar: NSView {
         isPaused = false
         isCountingDown = false
         stopButton?.toolTip = "Stop recording"
+        stopButton?.setAccessibilityLabel("Stop recording")
         pauseButton?.isEnabled = true
         formatButton?.isEnabled = true
         timeLabel?.textColor = .labelColor
@@ -123,7 +128,8 @@ final class RecordingControlBar: NSView {
     func setFormat(_ format: CaptureFormat) {
         formatButton?.image = NSImage(systemSymbolName: format.symbol, accessibilityDescription: format.menuLabel)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
-        formatButton?.toolTip = "\(format.menuLabel) — ⌘⇧C to switch"
+        formatButton?.toolTip = "\(format.menuLabel) · Switch to \(format.next.menuLabel) (⌘⇧C)"
+        formatButton?.setAccessibilityLabel("\(format.menuLabel). Switch to \(format.next.menuLabel)")
     }
 
     func setPaused(_ paused: Bool) {
@@ -168,6 +174,7 @@ final class RecordingControlBar: NSView {
         pauseButton?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: tooltip)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 15, weight: .bold))
         pauseButton?.toolTip = tooltip
+        pauseButton?.setAccessibilityLabel(tooltip)
 
         guard let recDot else { return }
         if isPaused {
@@ -181,6 +188,7 @@ final class RecordingControlBar: NSView {
     }
 
     private func addPulse(to view: NSView) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let pulse = CABasicAnimation(keyPath: "opacity")
         pulse.fromValue = 1.0
         pulse.toValue = 0.25

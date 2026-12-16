@@ -1,10 +1,12 @@
 import AppKit
+import Observation
 
 /// A floating teleprompter the presenter reads while recording. Excluded from
-/// capture via `sharingType = .none`. When recording, the recording controls
+/// capture by the recording engine. When recording, the recording controls
 /// are embedded in its header (`RecordingControlsHost`) so the teleprompter and
 /// the controls are one single unit.
 @MainActor
+@Observable
 final class TeleprompterController: RecordingControlsHost {
     private var window: NSPanel?
     private var scrollView: NSScrollView?
@@ -16,6 +18,8 @@ final class TeleprompterController: RecordingControlsHost {
 
     private var timer: Timer?
     private var isScrolling = false
+    private var resumeAfterPause = false
+    private var scrollRemainder: CGFloat = 0
     private var script = ""
 
     private var speed: CGFloat = 40          // points per second
@@ -25,9 +29,9 @@ final class TeleprompterController: RecordingControlsHost {
 
     private let headerHeight: CGFloat = 48
     private let textInset = NSSize(width: 28, height: 18)
-    private let minimumWindowSize = NSSize(width: 460, height: 160)
+    private let minimumWindowSize = NSSize(width: 480, height: 160)
 
-    var isVisible: Bool { window?.isVisible ?? false }
+    private(set) var isPreviewVisible = false
 
     func loadScript(_ text: String) {
         script = text
@@ -38,59 +42,79 @@ final class TeleprompterController: RecordingControlsHost {
 
     /// Show for positioning/previewing when not recording: teleprompter only,
     /// with a close button and no recording controls.
-    func showPreview() {
-        present(recording: false, onStop: nil, onPauseResume: nil, onCycleFormat: nil)
-    }
-
-    func togglePreview() {
-        if isVisible { hide() } else { showPreview() }
+    func togglePreview(on screen: NSScreen) {
+        if isPreviewVisible {
+            hide()
+        } else {
+            present(on: screen, recording: false, onStop: nil, onPauseResume: nil, onCycleFormat: nil)
+        }
     }
 
     // MARK: - RecordingControlsHost (unit with recording controls)
 
     func showControls(
+        on screen: NSScreen,
         onStop: @escaping () -> Void,
         onPauseResume: @escaping () -> Void,
         onCycleFormat: @escaping () -> Void
     ) {
-        present(recording: true, onStop: onStop, onPauseResume: onPauseResume, onCycleFormat: onCycleFormat)
+        present(on: screen, recording: true, onStop: onStop, onPauseResume: onPauseResume, onCycleFormat: onCycleFormat)
     }
 
     func hideControls() { hide() }
     func beginCountdown(seconds: Int) { recordingBar?.beginCountdown(seconds: seconds) }
     func updateCountdown(seconds: Int) { recordingBar?.updateCountdown(seconds: seconds) }
     func beginRecording() { recordingBar?.begin() }
-    func setPaused(_ paused: Bool) { recordingBar?.setPaused(paused) }
+    func setPaused(_ paused: Bool) {
+        recordingBar?.setPaused(paused)
+        if paused && isScrolling {
+            toggleScroll()
+            resumeAfterPause = true
+        } else if !paused && resumeAfterPause {
+            toggleScroll()
+        }
+    }
     func setFormat(_ format: CaptureFormat) { recordingBar?.setFormat(format) }
     func setZoomActive(_ active: Bool) { recordingBar?.setZoomActive(active) }
 
     private func present(
+        on screen: NSScreen,
         recording: Bool,
         onStop: (() -> Void)?,
         onPauseResume: (() -> Void)?,
         onCycleFormat: (() -> Void)?
     ) {
-        if window == nil { buildWindow() }
+        if window == nil { buildWindow(on: screen) }
+        guard let window else { return }
+        // A preview may have been deliberately placed on the presenter's other display.
+        let target = isPreviewVisible ? window.screen ?? screen : screen
+        let size = NSSize(width: max(minimumWindowSize.width, window.frame.width),
+                          height: max(minimumWindowSize.height, window.frame.height))
+        let frame = RecordingOverlayLayout.panelFrame(
+            size: size, in: target.visibleFrame, topInset: 24, previous: window.frame
+        )
+        window.setFrame(frame, display: true)
+        window.level = recording ? RecordingControlBar.windowLevel : .floating
+        window.canHide = !recording
+        isPreviewVisible = !recording
         applyText()
         resetToTop()
         isScrolling = false
+        resumeAfterPause = false
         stopTimer()
         updatePlayButton()
 
         recordingBar?.isHidden = !recording
         closeButton?.isHidden = recording
-        if recording {
-            recordingBar?.onStop = onStop
-            recordingBar?.onPauseResume = onPauseResume
-            recordingBar?.onCycleFormat = onCycleFormat
-            recordingBar?.end()
-        } else {
-            recordingBar?.end()
-        }
-        window?.orderFrontRegardless()
+        recordingBar?.onStop = onStop
+        recordingBar?.onPauseResume = onPauseResume
+        recordingBar?.onCycleFormat = onCycleFormat
+        recordingBar?.end()
+        window.orderFrontRegardless()
     }
 
     func hide() {
+        isPreviewVisible = false
         stopTimer()
         isScrolling = false
         recordingBar?.end()
@@ -99,7 +123,8 @@ final class TeleprompterController: RecordingControlsHost {
 
     /// Start/pause auto-scroll (also driven by the ⌘⇧Space hotkey).
     func toggleScroll() {
-        guard isVisible else { return }
+        guard window?.isVisible == true else { return }
+        resumeAfterPause = false
         isScrolling.toggle()
         if isScrolling { startTimer() } else { stopTimer() }
         updatePlayButton()
@@ -109,6 +134,11 @@ final class TeleprompterController: RecordingControlsHost {
 
     private func startTimer() {
         stopTimer()
+        if let scrollView, let document = scrollView.documentView,
+           scrollView.contentView.bounds.maxY >= document.frame.maxY {
+            resetToTop()
+        }
+        scrollRemainder = 0
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in self.step() }
@@ -121,10 +151,16 @@ final class TeleprompterController: RecordingControlsHost {
     }
 
     private func step() {
-        guard let scrollView else { return }
+        guard isScrolling, let scrollView else { return }
         let clip = scrollView.contentView
         let maxY = max(0, (scrollView.documentView?.frame.height ?? 0) - clip.bounds.height)
-        let newY = min(maxY, clip.bounds.origin.y + speed / 60.0)
+        // NSClipView aligns scroll positions to pixels. Keep fractional movement
+        // so the slowest speeds advance consistently on both 1× and 2× screens.
+        scrollRemainder += speed / 60.0
+        let scale = window?.backingScaleFactor ?? 1
+        let movement = (scrollRemainder * scale).rounded(.down) / scale
+        scrollRemainder -= movement
+        let newY = min(maxY, clip.bounds.origin.y + movement)
         clip.scroll(to: NSPoint(x: 0, y: newY))
         scrollView.reflectScrolledClipView(clip)
         if newY >= maxY {
@@ -145,6 +181,7 @@ final class TeleprompterController: RecordingControlsHost {
     @objc private func playTapped() { toggleScroll() }
     @objc private func resetTapped() {
         resetToTop()
+        resumeAfterPause = false
         isScrolling = false
         stopTimer()
         updatePlayButton()
@@ -171,7 +208,10 @@ final class TeleprompterController: RecordingControlsHost {
 
     private func updatePlayButton() {
         let name = isScrolling ? "pause.fill" : "play.fill"
-        playButton?.image = NSImage(systemSymbolName: name, accessibilityDescription: isScrolling ? "Pause" : "Play")?
+        let action = isScrolling ? "Pause script" : "Play script"
+        playButton?.toolTip = isPreviewVisible ? action : "\(action) (⌘⇧Space)"
+        playButton?.setAccessibilityLabel(action)
+        playButton?.image = NSImage(systemSymbolName: name, accessibilityDescription: action)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .bold))
     }
 
@@ -193,24 +233,24 @@ final class TeleprompterController: RecordingControlsHost {
 
     // MARK: - Window
 
-    private func buildWindow() {
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let size = NSSize(width: min(760, visible.width - 80), height: 220)
-        let origin = NSPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height - 24)
+    private func buildWindow(on screen: NSScreen) {
+        let visible = screen.visibleFrame
+        let size = NSSize(width: min(760, max(minimumWindowSize.width, visible.width - 80)), height: 220)
+        let frame = RecordingOverlayLayout.panelFrame(size: size, in: visible, topInset: 24)
 
         let panel = NonactivatingTeleprompterPanel(
-            contentRect: NSRect(origin: origin, size: size),
+            contentRect: frame,
             styleMask: [.borderless, .nonactivatingPanel, .resizable],
             backing: .buffered,
             defer: false
         )
         panel.minSize = minimumWindowSize
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
+        panel.hidesOnDeactivate = false
+        panel.allowsToolTipsWhenApplicationIsInactive = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.sharingType = .none  // never captured
+        panel.sharingType = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.isMovableByWindowBackground = true
         panel.setFrameAutosaveName("ScreencastTeleprompter")
@@ -290,6 +330,8 @@ final class TeleprompterController: RecordingControlsHost {
             b.target = self
             b.action = action
             b.toolTip = tip
+            b.widthAnchor.constraint(equalToConstant: 24).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 28).isActive = true
             return b
         }
 
@@ -300,6 +342,7 @@ final class TeleprompterController: RecordingControlsHost {
         speedField.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         speedField.textColor = .white
         speedField.alignment = .center
+        speedField.widthAnchor.constraint(equalToConstant: 30).isActive = true
         speedField.toolTip = "Scroll speed (points/sec)"
         self.speedLabel = speedField
 
@@ -317,7 +360,7 @@ final class TeleprompterController: RecordingControlsHost {
             close
         ])
         stack.orientation = .horizontal
-        stack.spacing = 8
+        stack.spacing = 4
         stack.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -383,10 +426,11 @@ private final class TeleprompterResizeHandle: NSView {
         let height = max(minimumSize.height, initialFrame.height - deltaY)
 
         var frame = NSRect(x: initialFrame.minX, y: top - height, width: width, height: height)
-        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
-            frame.size.width = min(frame.width, visible.width)
-            frame.size.height = min(frame.height, visible.height)
-            frame.origin.y = max(visible.minY, top - frame.height)
+        if let visible = window.screen?.visibleFrame {
+            frame.size.width = min(frame.width, max(minimumSize.width, visible.maxX - initialFrame.minX))
+            frame.size.height = min(frame.height, max(minimumSize.height, top - visible.minY))
+            frame.origin.y = top - frame.height
+            frame = RecordingOverlayLayout.clamped(frame, to: visible)
         }
 
         window.setFrame(frame, display: true)

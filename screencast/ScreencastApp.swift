@@ -16,8 +16,11 @@ struct ScreencastApp: App {
         MenuBarExtra {
             MenuBarView(state: state, updateManager: updateManager)
         } label: {
-            Image(systemName: (state.isActive || state.isStarting) ? "record.circle.fill" : "record.circle")
-                .foregroundStyle(state.isPaused || state.isStarting ? .orange : (state.isRecording ? .red : .primary))
+            let needsAttention = !state.isBusy && (state.lastError != nil || !state.captureInputIssues.isEmpty)
+            let icon = state.isActive || state.isStarting ? "record.circle.fill" : "record.circle"
+            Image(systemName: needsAttention ? "exclamationmark.circle" : icon)
+                .foregroundStyle(state.isPaused || state.isStarting || needsAttention ? .orange : (state.isRecording ? .red : .primary))
+                .accessibilityLabel(needsAttention ? "Screencast needs attention" : "Screencast")
         }
         .menuBarExtraStyle(.window)
     }

@@ -1,12 +1,11 @@
 import AppKit
-import AVFoundation
 import CoreGraphics
 import SwiftUI
 
 @MainActor
-final class OnboardingManager {
+final class OnboardingManager: NSObject, NSWindowDelegate {
     static let shared = OnboardingManager()
-    private init() {}
+    private override init() { super.init() }
 
     private var window: NSWindow?
 
@@ -23,39 +22,40 @@ final class OnboardingManager {
         }
     }
 
-    func show() {
+    func show(permissionsOnly: Bool = false) {
         if let window {
             window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()
             return
         }
 
-        let root = OnboardingView(onFinish: { [weak self] in self?.dismiss() })
+        let root = OnboardingView(startOnPermissions: permissionsOnly) { [weak self] in
+            self?.window?.close()
+        }
         let hosting = NSHostingController(rootView: root)
         let win = NSWindow(contentViewController: hosting)
         win.styleMask = [.titled, .closable, .fullSizeContentView]
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
-        win.title = ""
+        win.title = "Screencast Setup"
         win.isMovableByWindowBackground = true
         win.standardWindowButton(.zoomButton)?.isHidden = true
         win.standardWindowButton(.miniaturizeButton)?.isHidden = true
         win.center()
         win.isReleasedWhenClosed = false
+        win.delegate = self
+        self.window = win
         win.backgroundColor = NSColor(red: 0.04, green: 0.05, blue: 0.07, alpha: 1)
 
         // Briefly show in dock so the window can grab focus reliably.
         NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         win.makeKeyAndOrderFront(nil)
-
-        self.window = win
     }
 
-    private func dismiss() {
-        window?.orderOut(nil)
+    // Finish, the close button and ⌘W all return to menu-bar-only mode.
+    func windowWillClose(_ notification: Notification) {
         window = nil
-        // Back to menu-bar-only mode.
         NSApp.setActivationPolicy(.accessory)
     }
 }

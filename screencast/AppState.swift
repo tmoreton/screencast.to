@@ -11,6 +11,7 @@ enum AppPhase: Equatable {
     case recording
     case paused
     case saving
+    case cancelling
 }
 
 enum OptionalInputAvailability: Equatable {
@@ -54,10 +55,24 @@ enum UploadState: Equatable {
 @MainActor
 @Observable
 final class AppState {
+    struct RecordingStorage: Identifiable {
+        let folder: RecordingLibrary.StorageFolder
+        let bytes: Int64
+
+        var id: URL { folder.directory }
+    }
+
     var options = RecordingOptions()
+    private(set) var displays = CaptureDisplay.connected
+    var selectedDisplay: CaptureDisplay? {
+        displays.first { $0.id == options.displayID }
+    }
     var phase: AppPhase = .idle
+    @ObservationIgnored weak var menuWindow: NSWindow?
+    private(set) var needsScreenAccess = !CGPreflightScreenCaptureAccess()
     /// Automatically saved and previously selected recording files, newest first.
     var recordings: [URL] = []
+    private(set) var additionalRecordingStorage: [RecordingStorage] = []
     /// Sticky error banner: set when a recording fails, cleared only when the
     /// user explicitly dismisses it (survives across phase changes).
     var lastError: String?
@@ -68,11 +83,22 @@ final class AppState {
     /// Teleprompter script (persisted) and whether to show it while recording.
     /// The teleprompter window is excluded from the recording.
     var teleprompterScript: String = "" {
-        didSet { UserDefaults.standard.set(teleprompterScript, forKey: Self.scriptKey) }
+        didSet {
+            UserDefaults.standard.set(teleprompterScript, forKey: Self.scriptKey)
+            if isPreviewVisible {
+                if hasScript { teleprompter.loadScript(teleprompterScript) }
+                else { teleprompter.hide() }
+            }
+        }
     }
     var teleprompterEnabled: Bool = false {
-        didSet { UserDefaults.standard.set(teleprompterEnabled, forKey: Self.enabledKey) }
+        didSet {
+            UserDefaults.standard.set(teleprompterEnabled, forKey: Self.enabledKey)
+            if !teleprompterEnabled && isPreviewVisible { teleprompter.hide() }
+        }
     }
+    var hasScript: Bool { !teleprompterScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var isPreviewVisible: Bool { teleprompter.isPreviewVisible }
     private static let scriptKey = "screencast.teleprompter.script"
     private static let enabledKey = "screencast.teleprompter.enabled"
     private static let recordingBookmarksKey = "screencast.recording-bookmarks.v1"
@@ -111,12 +137,9 @@ final class AppState {
     /// Teleprompter scroll hotkey (⌘⇧Space), registered only while recording.
     private var teleprompterHotkeyID: UInt32?
     /// Live filming format during a recording (starts from `options.format`).
-    private var currentFormat: CaptureFormat = .screenOnly
+    private(set) var currentFormat: CaptureFormat = .screenOnly
     private var startTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
-    /// When true, the cancelled startup task owns recorder shutdown and the
-    /// final transition back to idle; callers must leave any safety curtain up.
-    private var deferredStartCancellation = false
     private var formatTransitionTask: Task<Void, Never>?
     private var formatTransitionTarget: CaptureFormat?
     private var formatTransitionGeneration = 0
@@ -133,10 +156,16 @@ final class AppState {
     init() {
         teleprompterScript = UserDefaults.standard.string(forKey: Self.scriptKey) ?? ""
         teleprompterEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
+        if let main = displays.first { options.displayID = main.id }
         loadUploads()
         loadRecordingBookmarks()
         refreshRecordings()
         refreshOptionalInputAvailability()
+        recorder.onInterruption = { [weak self] reason in
+            guard let self, self.isActive || self.isStarting else { return }
+            self.lastError = reason
+            self.stopRecording()
+        }
         bubble.onCaptureFailure = { [weak self] in
             self?.handleCameraCaptureFailure()
         }
@@ -160,12 +189,7 @@ final class AppState {
         return false
     }
 
-    var isBusy: Bool {
-        switch phase {
-        case .starting, .recording, .paused, .saving: return true
-        default: return false
-        }
-    }
+    var isBusy: Bool { phase != .idle }
 
     // MARK: - Recording
 
@@ -177,7 +201,7 @@ final class AppState {
             stopRecording()
         case .idle:
             startRecording()
-        case .saving:
+        case .saving, .cancelling:
             break
         }
     }
@@ -189,10 +213,12 @@ final class AppState {
             recorder.pause()
             phase = .paused
             activeControls?.setPaused(true)
+            regionOverlay.setPaused(true)
         case .paused:
             recorder.resume()
             phase = .recording
             activeControls?.setPaused(false)
+            regionOverlay.setPaused(false)
         default:
             break
         }
@@ -200,26 +226,27 @@ final class AppState {
 
     private func startRecording() {
         guard case .idle = phase else { return }
-        guard CGPreflightScreenCaptureAccess() else {
-            OnboardingManager.shared.show()
+        refreshDisplays()
+        guard let screen = selectedDisplay?.screen else { return }
+        needsScreenAccess = !CGPreflightScreenCaptureAccess()
+        if needsScreenAccess {
+            dismissMenuPopover()
+            OnboardingManager.shared.show(permissionsOnly: true)
             return
         }
 
         // Dismiss the menu popover so it isn't caught in the first frames.
         dismissMenuPopover()
 
-        deferredStartCancellation = false
         phase = .starting(nil)
         currentFormat = options.format
-        let captureRect = captureRectGlobal()
+        let captureRect = CaptureDisplay.globalRect(region: options.captureRegion, in: screen.frame)
         if let region = options.captureRegion {
-            regionOverlay.show(rect: region, recording: false)
+            regionOverlay.show(rect: region, recording: false, on: screen)
         }
         zoom.start(captureRectGlobal: captureRect)
-        registerZoomHotkey()
-        registerFormatHotkey()
 
-        let useTeleprompter = teleprompterEnabled && !teleprompterScript.isEmpty
+        let useTeleprompter = teleprompterEnabled && hasScript
         if useTeleprompter {
             teleprompter.loadScript(teleprompterScript)
             registerTeleprompterHotkey()
@@ -235,7 +262,6 @@ final class AppState {
                 try Task.checkCancellation()
                 guard canStart else {
                     self.finishStartingRecording()
-                    self.showIdleRegionOverlayIfNeeded()
                     return
                 }
                 self.currentFormat = self.options.format
@@ -247,34 +273,23 @@ final class AppState {
                     let cameraReady = await self.bubble.apply(
                         format: requestedFormat,
                         deviceID: self.options.cameraDeviceID,
-                        region: self.options.captureRegion
+                        region: self.options.captureRegion, on: screen
                     )
                     try Task.checkCancellation()
                     if cameraReady {
-                        self.activeControls?.showControls(
-                            onStop: { [weak self] in self?.stopRecording() },
-                            onPauseResume: { [weak self] in self?.togglePauseResume() },
-                            onCycleFormat: { [weak self] in self?.cycleFormat() }
-                        )
-                        self.activeControls?.setFormat(self.currentFormat)
-                        self.activeControls?.beginCountdown(seconds: Self.cameraPreflightCountdownSeconds)
+                        self.showStartingControls(on: screen, seconds: Self.cameraPreflightCountdownSeconds)
                         try await self.runCameraPreflightCountdown()
                     } else {
                         self.reportCameraUnavailable()
-                        self.options.format = .screenOnly
-                        self.currentFormat = .screenOnly
-
-                        // Camera-only is implemented as an opaque camera window
-                        // over ScreenCaptureKit. Never start ScreenCaptureKit if
-                        // that window has no confirmed frame: doing so would save
-                        // an unintended desktop recording.
+                        // Keep Camera only selected on failure. A retry must
+                        // never start recording the desktop instead.
                         guard requestedFormat != .cameraOnly else {
                             self.finishStartingRecording()
-                            self.showIdleRegionOverlayIfNeeded()
                             return
                         }
 
-                        // Screen + Camera and Presenter can degrade to Screen Only.
+                        self.options.format = .screenOnly
+                        self.currentFormat = .screenOnly
                         try await Task.sleep(for: .milliseconds(250))
                     }
                 } else {
@@ -283,23 +298,21 @@ final class AppState {
                     try await Task.sleep(for: .milliseconds(250))
                 }
                 try Task.checkCancellation()
-                try await self.recorder.start(options: self.options, zoomState: self.zoom.state)
+                if !self.currentFormat.usesCamera {
+                    self.showStartingControls(on: screen, seconds: 0)
+                }
+                var captureOptions = self.options
+                captureOptions.cameraWindowID = self.bubble.cameraWindowID
+                try await self.recorder.start(options: captureOptions, zoomState: self.zoom.state)
                 try Task.checkCancellation()
 
                 if let region = self.options.captureRegion {
-                    self.regionOverlay.show(rect: region, recording: true)
+                    self.regionOverlay.show(rect: region, recording: true, on: screen)
                 }
                 self.phase = .recording
-                if !self.currentFormat.usesCamera {
-                    self.activeControls?.showControls(
-                        onStop: { [weak self] in self?.stopRecording() },
-                        onPauseResume: { [weak self] in self?.togglePauseResume() },
-                        onCycleFormat: { [weak self] in self?.cycleFormat() }
-                    )
-                    self.activeControls?.setFormat(self.currentFormat)
-                }
+                self.registerZoomHotkey()
+                self.registerFormatHotkey()
                 self.activeControls?.beginRecording()
-                self.deferredStartCancellation = false
                 self.startTask = nil
             } catch is CancellationError {
                 await self.unwindCancelledStart()
@@ -337,12 +350,12 @@ final class AppState {
                 }
             }
             if let issue = cameraIssue(for: availability) {
-                options.format = .screenOnly
                 issues.append(issue)
                 if requestedCameraOnly {
                     captureInputIssues = issues
                     return false
                 }
+                options.format = .screenOnly
             }
         }
 
@@ -368,6 +381,17 @@ final class AppState {
         return true
     }
 
+    private func showStartingControls(on screen: NSScreen, seconds: Int) {
+        activeControls?.showControls(
+            on: screen,
+            onStop: { [weak self] in self?.stopRecording() },
+            onPauseResume: { [weak self] in self?.togglePauseResume() },
+            onCycleFormat: { [weak self] in self?.cycleFormat() }
+        )
+        activeControls?.setFormat(currentFormat)
+        activeControls?.beginCountdown(seconds: seconds)
+    }
+
     private func runCameraPreflightCountdown() async throws {
         for remaining in stride(from: Self.cameraPreflightCountdownSeconds, through: 1, by: -1) {
             try Task.checkCancellation()
@@ -390,27 +414,24 @@ final class AppState {
     /// is the sole owner of recorder stop + final cleanup.
     private func beginDeferredStartCancellation(preserveCameraCurtain: Bool) {
         guard isStarting else { return }
-        deferredStartCancellation = true
         if preserveCameraCurtain {
             bubble.showSafetyCurtain()
         } else {
             bubble.hide()
         }
         activeControls?.hideControls()
-        phase = .saving
+        phase = .cancelling
         startTask?.cancel()
     }
 
     private func unwindCancelledStart() async {
-        _ = try? await recorder.stop()
-        guard deferredStartCancellation else { return }
-        deferredStartCancellation = false
+        await recorder.discard()
+        if phase != .cancelling { lastError = "Recording was interrupted before it could start." }
         finishStartingRecording()
-        showIdleRegionOverlayIfNeeded()
+        refreshRecordings()
     }
 
     private func finishStartingRecording() {
-        deferredStartCancellation = false
         startTask = nil
         activeControls?.hideControls()
         activeControls = nil
@@ -422,11 +443,12 @@ final class AppState {
         unregisterZoomHotkey()
         unregisterFormatHotkey()
         unregisterTeleprompterHotkey()
+        showIdleRegionOverlayIfNeeded()
     }
 
     /// Cycle Screen → Screen+Camera → Presenter → Camera live during recording.
     func cycleFormat() {
-        guard isActive else { return }
+        guard isActive, let screen = selectedDisplay?.screen else { return }
         // Camera transitions are atomic: wait for the in-flight first-frame
         // preflight instead of starting overlapping AVCaptureSession work.
         guard formatTransitionTask == nil else { return }
@@ -438,31 +460,39 @@ final class AppState {
             }
             return
         }
-        if nextFormat == .screenOnly {
-            cancelFormatTransition()
-            currentFormat = .screenOnly
-            activeControls?.setFormat(.screenOnly)
-            // Hide and relinquish the capture session synchronously with the
-            // user's format change; stopRunning itself remains off-main-thread.
-            bubble.hide()
-            return
-        }
-
         formatTransitionGeneration &+= 1
         let generation = formatTransitionGeneration
         formatTransitionTarget = nextFormat
         formatTransitionTask = Task { [weak self] in
             guard let self else { return }
-            let cameraReady = await self.bubble.apply(
-                format: nextFormat,
-                deviceID: self.options.cameraDeviceID,
-                region: self.options.captureRegion
-            )
+            // Keep the camera-only window opaque until the screen filter is ready.
+            var cameraReady = true
+            if nextFormat.usesCamera {
+                cameraReady = await self.bubble.apply(
+                    format: nextFormat,
+                    deviceID: self.options.cameraDeviceID,
+                    region: self.options.captureRegion, on: screen
+                )
+            }
+            guard !Task.isCancelled, generation == self.formatTransitionGeneration else { return }
+            if cameraReady {
+                do {
+                    try await self.recorder.updateCapture(
+                        format: nextFormat, cameraWindowID: self.bubble.cameraWindowID
+                    )
+                } catch {
+                    guard !Task.isCancelled, generation == self.formatTransitionGeneration else { return }
+                    self.lastError = error.localizedDescription
+                    self.stopRecording(preserveCameraCurtain: nextFormat == .cameraOnly)
+                    return
+                }
+            }
             guard !Task.isCancelled, generation == self.formatTransitionGeneration else { return }
             self.formatTransitionTask = nil
             self.formatTransitionTarget = nil
 
             if cameraReady {
+                if nextFormat == .screenOnly { self.bubble.hide() }
                 self.currentFormat = nextFormat
                 self.activeControls?.setFormat(nextFormat)
                 return
@@ -512,7 +542,7 @@ final class AppState {
 
         let failedFormat = formatTransitionTarget ?? currentFormat
         cancelFormatTransition()
-        if failedFormat == .cameraOnly {
+        if failedFormat == .cameraOnly || currentFormat == .cameraOnly {
             bubble.showSafetyCurtain()
             stopRecording(preserveCameraCurtain: true)
             return
@@ -534,10 +564,11 @@ final class AppState {
         guard !isStopping, isActive else { return }
         isStopping = true
 
+        let keepCurtainUntilCaptureStops = preserveCameraCurtain || currentFormat == .cameraOnly
+            || formatTransitionTarget == .cameraOnly
         cancelFormatTransition()
         activeControls?.hideControls()
         regionOverlay.hide()
-        let keepCurtainUntilCaptureStops = preserveCameraCurtain || currentFormat == .cameraOnly
         if keepCurtainUntilCaptureStops {
             bubble.showSafetyCurtain()
         } else {
@@ -554,30 +585,33 @@ final class AppState {
 
         saveTask = Task { [weak self] in
             guard let self else { return }
-            defer { self.saveTask = nil }
+            defer {
+                self.saveTask = nil
+                self.isStopping = false
+                self.phase = .idle
+                self.refreshRecordings()
+                self.showIdleRegionOverlayIfNeeded()
+            }
             do {
                 let temporaryURL = try await self.recorder.stop()
                 self.bubble.hide()
                 await self.saveFinishedRecording(temporaryURL)
-                self.isStopping = false
-                self.phase = .idle
-                self.showIdleRegionOverlayIfNeeded()
             } catch {
                 self.bubble.hide()
-                self.isStopping = false
                 self.lastError = error.localizedDescription
-                self.phase = .idle
-                self.showIdleRegionOverlayIfNeeded()
             }
         }
     }
 
-    /// Normal Quit waits for the writer and any cross-volume save to finish.
-    func waitForPendingSave() async {
+    func finishRecordingBeforeQuitting() async {
+        if isStarting {
+            cancelStartingRecording()
+        } else if isActive {
+            stopRecording()
+        }
         if let saveTask {
             await saveTask.value
         } else if let startTask {
-            // Cancelling startup also uses the saving phase while capture stops.
             await startTask.value
         }
     }
@@ -610,14 +644,22 @@ final class AppState {
     /// Discover the library again after relaunch and reflect files moved or
     /// deleted in Finder. Preserve legacy recordings in user-selected locations.
     func refreshRecordings() {
+        guard !isBusy else { return }
         var candidates = recordings
         if let directory = try? RecordingLibrary.moviesDirectory(),
            let saved = try? RecordingLibrary(directory: directory).recentRecordings(limit: Self.maximumRecentRecordings) {
             candidates.append(contentsOf: saved)
         }
-        if let directory = try? RecordingLibrary.recoveryDirectory(),
-           let recovered = try? RecordingLibrary(directory: directory).recentRecordings(limit: Self.maximumRecentRecordings) {
-            candidates.append(contentsOf: recovered)
+        let workingDirectory = RecordingLibrary.workingDirectory()
+        additionalRecordingStorage = RecordingLibrary.additionalStorageFolders().compactMap { folder in
+            guard let files = try? RecordingLibrary(directory: folder.directory).recentRecordings(limit: .max),
+                  !files.isEmpty else { return nil }
+            // Working files can be incomplete. Expose their folder for recovery
+            // without treating every interrupted capture as a finished movie.
+            if folder.directory != workingDirectory {
+                candidates.append(contentsOf: files.prefix(Self.maximumRecentRecordings))
+            }
+            return RecordingStorage(folder: folder, bytes: RecordingLibrary.allocatedSize(of: files))
         }
         var seen: Set<URL> = []
         let existing = candidates.filter { url in
@@ -693,7 +735,10 @@ final class AppState {
 
     /// Open a recording in the default player (QuickTime).
     func playRecording(_ url: URL) {
-        NSWorkspace.shared.open(url)
+        if !NSWorkspace.shared.open(url) {
+            lastError = "Could not open this recording. Check that the file is still available in Finder."
+            refreshRecordings()
+        }
     }
 
     func revealInFinder(_ url: URL) {
@@ -703,13 +748,16 @@ final class AppState {
 
     /// Move a recording to the Trash and refresh the list.
     func deleteRecording(_ url: URL) {
+        guard !isBusy, !isUploading(url) else { return }
         do {
             try FileManager.default.trashItem(at: url, resultingItemURL: nil)
             recordings.removeAll { $0 == url }
             if accessedSecurityScopedURLs.remove(url) != nil {
                 url.stopAccessingSecurityScopedResource()
             }
-            persistRecordingBookmarks()
+            uploads[url.path] = nil
+            persistUploads()
+            refreshRecordings()
         } catch {
             lastError = "Could not move the recording to the Trash: \(error.localizedDescription)"
         }
@@ -760,6 +808,7 @@ final class AppState {
 
     /// Re-check after returning from System Settings or connecting a device.
     func refreshOptionalInputAvailability() {
+        needsScreenAccess = !CGPreflightScreenCaptureAccess()
         devices.refresh()
         refreshAuthorizationStatuses()
         captureInputIssues.removeAll { issue in
@@ -886,13 +935,18 @@ final class AppState {
         return state
     }
 
+    func isUploading(_ url: URL) -> Bool {
+        if case .uploading = uploads[url.path] { return true }
+        return false
+    }
+
     /// Upload a recording to the optional service and produce a temporary link.
     /// Non-blocking: runs on its own URLSession so it never interferes with
     /// recording. The link is copied to the clipboard on success.
     func uploadRecording(_ url: URL) {
         guard !isBusy else { return }
         let path = url.path
-        if case .uploading = uploads[path] { return }  // already in flight
+        guard !isUploading(url) else { return }
         guard UploadConfig.isUploadConfigured else {
             uploads[path] = .failed(UploadError.uploadNotConfigured.localizedDescription)
             return
@@ -902,7 +956,8 @@ final class AppState {
             let client = UploadClient()
             do {
                 let publicURL = try await client.upload(fileURL: url) { progress in
-                    self?.uploads[path] = .uploading(progress)
+                    guard let self, self.isUploading(url) else { return }
+                    self.uploads[path] = .uploading(min(1, max(0, progress)))
                 }
                 guard let self else { return }
                 let now = Date()
@@ -929,14 +984,6 @@ final class AppState {
 
     func openLink(_ url: URL) {
         NSWorkspace.shared.open(url)
-    }
-
-    func openPrivacyPolicy() {
-        if let url = ProductLinks.privacyURL { NSWorkspace.shared.open(url) }
-    }
-
-    func openSupport() {
-        if let url = ProductLinks.supportURL { NSWorkspace.shared.open(url) }
     }
 
     private struct PersistedUpload: Codable {
@@ -1000,27 +1047,65 @@ final class AppState {
     func openRecordingsFolder() {
         do {
             let library = RecordingLibrary(directory: try RecordingLibrary.moviesDirectory())
-            let directory = try library.prepareDirectory()
-            dismissMenuPopover()
-            if !NSWorkspace.shared.open(directory) {
-                lastError = "Could not open Movies/Screencast in Finder."
-            }
+            openRecordingStorageFolder(try library.prepareDirectory())
         } catch {
             lastError = "Could not open Movies/Screencast: \(error.localizedDescription)"
         }
     }
 
-    // MARK: - Region
+    func openRecordingStorageFolder(_ directory: URL) {
+        dismissMenuPopover()
+        if !NSWorkspace.shared.open(directory) {
+            lastError = "Could not open \(directory.lastPathComponent) in Finder."
+        }
+    }
+
+    // MARK: - Displays and regions
+
+    /// Also called by the app delegate while the menu is closed. Never start
+    /// capturing a different display or a larger area after a configuration change.
+    func refreshDisplays() { refreshDisplays(CaptureDisplay.connected) }
+
+    func refreshDisplays(_ connected: [CaptureDisplay]) {
+        guard connected != displays else { return }
+        let change = selectedDisplay?.change(in: connected) ?? .unchanged
+        displays = connected
+        regionSelector.cancel()
+        guard change != .unchanged else { return }
+
+        if isPreviewVisible { teleprompter.hide() }
+        if isStarting || isActive {
+            lastError = "The selected display changed. Recording stopped to keep the capture area private."
+            stopRecording()
+        }
+        if change == .disconnected || (change == .resized && options.captureRegion != nil) {
+            options.displayID = kCGNullDirectDisplay
+            clearRegion()
+        } else if !isBusy {
+            showIdleRegionOverlayIfNeeded()
+        }
+    }
+
+    func selectDisplay(_ id: CGDirectDisplayID) {
+        guard !isBusy, options.displayID != id, displays.contains(where: { $0.id == id }) else { return }
+        if isPreviewVisible { teleprompter.hide() }
+        options.displayID = id
+        clearRegion()
+    }
 
     func selectRegion(aspect: CaptureAspect = .free) {
-        regionSelector.select(aspect: aspect) { [weak self] rect in
-            guard let self, let rect else { return }  // keep current on cancel
-            self.options.captureRegion = rect
-            self.options.captureAspect = aspect
-            // Keep the selected area marked on screen until cleared.
-            if !self.isActive {
-                self.regionOverlay.show(rect: rect, recording: false)
+        guard !isBusy else { return }
+        dismissMenuPopover()
+        if isPreviewVisible { teleprompter.hide() }
+        regionOverlay.hide()
+        regionSelector.select(aspect: aspect) { [weak self] selection in
+            guard let self, !self.isBusy else { return }
+            if let selection, self.displays.contains(where: { $0.id == selection.displayID }) {
+                self.options.displayID = selection.displayID
+                self.options.captureRegion = selection.rect
+                self.options.captureAspect = aspect
             }
+            self.showIdleRegionOverlayIfNeeded()
         }
     }
 
@@ -1030,11 +1115,9 @@ final class AppState {
         regionOverlay.hide()
     }
 
-    /// Re-show the calm region outline after a recording ends (if a region is
-    /// still selected), so the marked area persists until cleared.
     private func showIdleRegionOverlayIfNeeded() {
-        if let region = options.captureRegion {
-            regionOverlay.show(rect: region, recording: false)
+        if let region = options.captureRegion, let screen = selectedDisplay?.screen {
+            regionOverlay.show(rect: region, recording: false, on: screen)
         }
     }
 
@@ -1100,30 +1183,13 @@ final class AppState {
     /// Show/hide the teleprompter outside of recording so the user can position
     /// it and preview the script.
     func toggleTeleprompterPreview() {
+        guard !isBusy, hasScript, let screen = selectedDisplay?.screen else { return }
         teleprompter.loadScript(teleprompterScript)
-        teleprompter.togglePreview()
+        teleprompter.togglePreview(on: screen)
     }
 
-    /// Hide the menu-bar dropdown. When "Start Recording" is clicked the popover
-    /// is the key window; we also match it by class as a cross-version fallback.
     private func dismissMenuPopover() {
-        NSApp.keyWindow?.orderOut(nil)
-        for window in NSApp.windows where window.isVisible {
-            let cls = String(describing: type(of: window))
-            if cls.contains("MenuBarExtra") || cls.contains("Popover") || cls.contains("StatusBar") {
-                window.orderOut(nil)
-            }
-        }
-    }
-
-    /// The captured area in global, y-up screen points (for zoom cursor mapping).
-    private func captureRectGlobal() -> CGRect {
-        guard let screen = NSScreen.main else { return .zero }
-        let f = screen.frame
-        if let r = options.captureRegion {
-            return CGRect(x: f.minX + r.minX, y: f.maxY - r.maxY, width: r.width, height: r.height)
-        }
-        return f
+        menuWindow?.orderOut(nil)
     }
 
     func quit() {

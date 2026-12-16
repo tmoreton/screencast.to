@@ -2,8 +2,13 @@ import SwiftUI
 
 struct OnboardingView: View {
     let onFinish: () -> Void
-    @State private var step = 0
+    @State private var step: Int
     @State private var permissions = PermissionsModel()
+
+    init(startOnPermissions: Bool = false, onFinish: @escaping () -> Void) {
+        self.onFinish = onFinish
+        _step = State(initialValue: startOnPermissions ? 1 : 0)
+    }
 
     var body: some View {
         ZStack {
@@ -20,13 +25,17 @@ struct OnboardingView: View {
                 bottomBar
             }
         }
-        .frame(width: 520, height: 600)
+        .frame(width: 520, height: 540)
         .preferredColorScheme(.dark)
-        .onAppear {
-            permissions.refresh()
-            permissions.startPolling()
+        .disabled(permissions.isRelaunching)
+        .alert("Setup needs attention", isPresented: Binding(
+            get: { permissions.actionError != nil },
+            set: { if !$0 { permissions.actionError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(permissions.actionError ?? "")
         }
-        .onDisappear { permissions.stopPolling() }
     }
 
     private var bottomBar: some View {
@@ -39,6 +48,8 @@ struct OnboardingView: View {
                         .animation(.easeInOut(duration: 0.2), value: step)
                 }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Step \(step + 1) of 2")
             Spacer()
 
             if step == 1 {
@@ -48,9 +59,13 @@ struct OnboardingView: View {
                     .padding(.horizontal, 6)
             }
 
-            Button(step == 0 ? "Get Started" : "Finish") {
+            // Leave Open Settings available even after the first visit.
+            let needsRelaunch = permissions.screenRecordingSettingsOpened && permissions.screenRecording != .granted
+            Button(step == 0 ? "Get Started" : (needsRelaunch ? "Quit & Relaunch" : "Finish")) {
                 if step == 0 {
                     step = 1
+                } else if needsRelaunch {
+                    Task { await permissions.relaunchApp() }
                 } else {
                     onFinish()
                 }
@@ -59,7 +74,7 @@ struct OnboardingView: View {
             .tint(.red)
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
-            .disabled(step == 1 && permissions.screenRecording != .granted)
+            .disabled(step == 1 && permissions.screenRecording != .granted && !needsRelaunch)
         }
         .padding(24)
     }
@@ -72,11 +87,12 @@ private struct WelcomeStep: View {
         VStack(spacing: 28) {
             Spacer().frame(height: 20)
             BrandMark()
+                .accessibilityHidden(true)
             VStack(spacing: 12) {
                 Text("Welcome to Screencast")
                     .font(.system(size: 30, weight: .bold))
                     .tracking(-0.5)
-                Text("Record your screen. Saved locally.\nA tiny menu-bar app for macOS.")
+                Text("Click \(Image(systemName: "record.circle")) in the menu bar to start recording.\nFind your videos in Movies/Screencast.")
                     .font(.system(size: 15))
                     .multilineTextAlignment(.center)
                     .foregroundStyle(Color.white.opacity(0.65))
@@ -84,7 +100,7 @@ private struct WelcomeStep: View {
             }
 
             HStack(spacing: 24) {
-                feature(icon: "rectangle.dashed", text: "Full screen\nor region")
+                feature(icon: "rectangle.dashed", text: "Full display\nor region")
                 feature(icon: "video.bubble.left.fill", text: "Camera\nbubble")
                 feature(icon: "pause.circle", text: "Pause &\nresume")
             }
@@ -143,16 +159,16 @@ private struct BrandMark: View {
 // MARK: - Permissions step
 
 private struct PermissionsStep: View {
-    @Bindable var permissions: PermissionsModel
+    let permissions: PermissionsModel
 
     var body: some View {
-        VStack(spacing: 22) {
+        VStack(spacing: 18) {
             Spacer().frame(height: 30)
             VStack(spacing: 10) {
-                Text("Grant a few permissions")
+                Text("Allow screen recording")
                     .font(.system(size: 24, weight: .bold))
                     .tracking(-0.3)
-                Text("macOS requires these for screen capture, voice, and camera.\nYou can change them anytime in System Settings.")
+                Text("Camera and microphone access are optional.\nYou can enable them when you need them.")
                     .font(.system(size: 13))
                     .multilineTextAlignment(.center)
                     .foregroundStyle(Color.white.opacity(0.6))
@@ -166,13 +182,13 @@ private struct PermissionsStep: View {
                     detail: screenRecordingDetail,
                     required: true,
                     status: permissions.screenRecording,
-                    actionOverride: screenRecordingActionOverride,
+                    actionOverride: permissions.screenRecordingPrompted ? "Open Settings" : "Allow",
                     onAction: handleScreenRecordingTap
                 )
                 PermissionRow(
                     icon: "mic.fill",
                     title: "Microphone",
-                    detail: microphoneDetail,
+                    detail: "Record your voice alongside the screen.",
                     required: false,
                     status: permissions.microphone,
                     onAction: {
@@ -186,7 +202,7 @@ private struct PermissionsStep: View {
                 PermissionRow(
                     icon: "video.fill",
                     title: "Camera",
-                    detail: cameraDetail,
+                    detail: "Add a camera bubble or presenter overlay.",
                     required: false,
                     status: permissions.camera,
                     onAction: {
@@ -204,56 +220,38 @@ private struct PermissionsStep: View {
 
             Text(footerHint)
                 .font(.system(size: 11))
-                .foregroundStyle(Color.white.opacity(0.5))
+                .foregroundStyle(Color.white.opacity(0.75))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
                 .padding(.bottom, 4)
+        }
+        .task {
+            // SwiftUI cancels polling on Back, Finish and window close.
+            while !Task.isCancelled {
+                permissions.refresh()
+                try? await Task.sleep(for: .milliseconds(1500))
+            }
         }
     }
 
     private var footerHint: String {
-        if permissions.screenRecording != .granted {
-            return "Screen Recording is required. Camera and microphone are optional."
+        if permissions.screenRecording == .granted {
+            return "Click Finish, then choose Start Recording from the menu bar."
         }
-        if permissions.allGranted {
-            return "You're all set."
+        if permissions.screenRecordingSettingsOpened {
+            return "Once you’ve enabled Screencast, quit and relaunch to apply the change."
         }
-        return "Optional camera and microphone access can be granted later."
+        return "Allow Screen Recording to continue."
     }
 
     private var screenRecordingDetail: String {
-        if permissions.screenRecording == .granted { return "Capture what's on your screen." }
-        if permissions.screenRecordingSettingsOpened {
-            return "After enabling in Settings, quit & relaunch for the change to apply."
+        if permissions.screenRecording != .granted && permissions.screenRecordingPrompted {
+            return "Turn on Screencast in System Settings."
         }
-        if permissions.screenRecordingPrompted {
-            return "Screen access is off. Enable Screencast in System Settings."
-        }
-        return "Capture what's on your screen."
-    }
-
-    private var screenRecordingActionOverride: String? {
-        if permissions.screenRecording == .granted { return nil }
-        if permissions.screenRecordingSettingsOpened { return "Quit & Relaunch" }
-        if permissions.screenRecordingPrompted { return "Open Settings" }
-        return nil
-    }
-
-    private var microphoneDetail: String {
-        permissions.microphone == .denied
-            ? "Enable voice capture in System Settings, or record without it."
-            : "Optional voice capture; otherwise recordings omit your microphone."
-    }
-
-    private var cameraDetail: String {
-        permissions.camera == .denied
-            ? "Enable camera access in System Settings, or record screen-only."
-            : "Optional camera and presenter overlays; otherwise recordings are screen-only."
+        return "Capture a display or an area you choose."
     }
 
     private func handleScreenRecordingTap() {
-        if permissions.screenRecordingSettingsOpened {
-            permissions.relaunchApp()
-            return
-        }
         if !permissions.screenRecordingPrompted {
             permissions.requestScreenRecording()
         } else {
@@ -297,9 +295,10 @@ private struct PermissionRow: View {
                             .clipShape(Capsule())
                     }
                 }
-                Text(detail)
+                Text(status == .restricted ? "Access is restricted on this Mac." : detail)
                     .font(.system(size: 11))
-                    .foregroundStyle(Color.white.opacity(0.55))
+                    .foregroundStyle(Color.white.opacity(0.7))
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer()
@@ -329,15 +328,22 @@ private struct PermissionRow: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.green)
             }
-        case .notDetermined:
-            Button(actionOverride ?? "Continue", action: onAction)
+        case .notDetermined where required:
+            Button(actionOverride ?? "Allow", action: onAction)
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
                 .controlSize(.small)
-        case .denied:
-            Button(actionOverride ?? "Open Settings", action: onAction)
+                .accessibilityLabel("\(actionOverride ?? "Allow") for \(title)")
+        case .denied, .notDetermined:
+            let action = status == .denied ? "Open Settings" : "Allow"
+            Button(action, action: onAction)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .accessibilityLabel("\(action) for \(title)")
+        case .restricted:
+            Text("Restricted")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 }

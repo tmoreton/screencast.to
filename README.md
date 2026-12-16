@@ -34,6 +34,17 @@
 
 Requires macOS 15 or later on Apple silicon or Intel.
 
+With multiple displays, use **Display** to choose one screen, or open
+**Area** and drag a region on any screen. Press **Esc** to keep your previous
+selection. A region stays on the screen where the drag began. Switching
+displays clears the region. Each movie records one display or one region.
+System audio includes sound from across the Mac.
+
+Recording stops if the selected screen disconnects, moves in the display
+arrangement, or changes size or scale. Screencast tries to save the movie
+so far. If the display disappears or the region no longer matches its size,
+choose a display or draw a new region before recording again.
+
 Choose **Presenter** in the recording Format menu to remove your camera
 background and place your cutout at the bottom center of the screen or selected
 region. The camera fits within the bottom half without cropping or stretching,
@@ -89,6 +100,13 @@ Check presenter transparency, framing, and format cycling without a camera:
 
 ```sh
 scripts/check-presenter.sh
+```
+
+Check simulated display layouts, region selection, camera placement, zoom,
+and output dimensions without screen recording permission:
+
+```sh
+scripts/check-displays.sh
 ```
 
 Check automatic saving, filename collisions, and recording discovery:

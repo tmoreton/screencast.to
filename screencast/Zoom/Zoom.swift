@@ -7,10 +7,7 @@ import os
 /// target) are written from the main actor; `sample(...)` is read once per
 /// video frame on the recorder's output queue. A small unfair lock guards the
 /// inputs; the derived smoothing state is touched only on the output queue.
-/// `sample(...)` runs on the recorder's output queue; the lock makes shared
-/// access safe (the project defaults to MainActor isolation, which Swift 5
-/// does not enforce at runtime for these synchronous calls).
-final class ZoomState: @unchecked Sendable {
+nonisolated final class ZoomState: @unchecked Sendable {
     private struct Input {
         var captureRect: CGRect = .zero   // captured area in global, y-up screen points
         var cursor: CGPoint = .zero       // global, y-up screen points
@@ -43,15 +40,6 @@ final class ZoomState: @unchecked Sendable {
         }
     }
 
-    /// Reset zoom to 1× immediately (keeps the capture rect for reuse).
-    func reset() {
-        lock.withLock { input in
-            input = Input(captureRect: input.captureRect)
-        }
-        smoothedCenter = nil
-        lastSampleTime = 0
-    }
-
     private nonisolated static func factor(_ i: Input, now: CFTimeInterval, duration: CFTimeInterval) -> CGFloat {
         guard i.animStart > 0 else { return i.animTarget }
         let p = min(1, max(0, (now - i.animStart) / duration))
@@ -79,7 +67,10 @@ final class ZoomState: @unchecked Sendable {
         if rect.width > 0, rect.height > 0 {
             let nx = (input.cursor.x - rect.minX) / rect.width
             let ny = (input.cursor.y - rect.minY) / rect.height
-            center = CGPoint(x: nx * CGFloat(W), y: ny * CGFloat(H))
+            // Bound the smoothing input too. A pointer on another monitor
+            // must not leave the zoom stuck at an edge when it returns.
+            center = CGPoint(x: min(1, max(0, nx)) * CGFloat(W),
+                             y: min(1, max(0, ny)) * CGFloat(H))
         } else {
             center = CGPoint(x: CGFloat(W) / 2, y: CGFloat(H) / 2)
         }
@@ -106,7 +97,7 @@ final class ZoomState: @unchecked Sendable {
 /// hold-to-zoom gestures into animated zoom targets.
 @MainActor
 final class ZoomController {
-    let state = ZoomState()
+    private(set) var state = ZoomState()
     private(set) var isZoomedIn = false
 
     private var cursorTimer: Timer?
@@ -128,7 +119,8 @@ final class ZoomController {
     func stop() {
         cursorTimer?.invalidate()
         cursorTimer = nil
-        state.reset()
+        // The finishing session may still sample its smoothing state on the output queue.
+        state = ZoomState()
         isZoomedIn = false
     }
 

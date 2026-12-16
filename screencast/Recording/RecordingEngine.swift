@@ -24,16 +24,31 @@ enum RecordingState: Equatable {
 @Observable
 final class RecordingEngine: NSObject {
     private(set) var state: RecordingState = .idle
+    var onInterruption: ((String) -> Void)?
 
     private var session: RecordingSession?
 
     private let log = Logger(subsystem: "to.screencast.app", category: "RecordingEngine")
 
     func start(options: RecordingOptions, zoomState: ZoomState) async throws {
-        guard case .idle = state else { return }
+        switch state {
+        case .idle, .failed: break
+        default: return
+        }
         state = .preparing
         do {
             let session = try await RecordingSession.makeAndStart(options: options, zoomState: zoomState)
+            // A stream may stop while startCapture() is still returning. Hand
+            // off to the normal stop/save path only after startup succeeded.
+            if let failure = session.interruption {
+                await session.discard()
+                throw failure
+            }
+            session.onInterruption = { [weak self, weak session] reason in
+                guard let self, let session, self.session === session,
+                      self.state == .recording || self.state == .paused else { return }
+                self.onInterruption?(reason)
+            }
             self.session = session
             state = .recording
             log.info("Recording started")
@@ -42,6 +57,14 @@ final class RecordingEngine: NSObject {
             state = .failed(error.localizedDescription)
             throw error
         }
+    }
+
+    /// Switch the stream's window policy without changing its display or crop.
+    func updateCapture(format: CaptureFormat, cameraWindowID: CGWindowID?) async throws {
+        guard let session, state == .recording || state == .paused else {
+            throw RecordingError.notRecording
+        }
+        try await session.updateCapture(format: format, cameraWindowID: cameraWindowID)
     }
 
     /// Pause: stop writing samples while keeping the stream alive. The paused
@@ -75,34 +98,36 @@ final class RecordingEngine: NSObject {
         }
     }
 
-    /// Private working directory used while recording, before automatic saving.
-    nonisolated static func temporaryRecordingsDirectory() throws -> URL {
-        let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appendingPathComponent("Screencast", isDirectory: true)
-        if !fm.fileExists(atPath: dir.path) {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        }
-        return dir
+    func discard() async {
+        guard let session, state == .recording || state == .paused else { return }
+        state = .stopping
+        await session.discard()
+        self.session = nil
+        state = .idle
     }
-
-    // Do not delete working movies at launch: a finished recording can remain
-    // here if both saving and durable recovery failed. macOS manages temp files.
 }
 
 // MARK: - RecordingSession
 
-/// Drives the SCStream and an AVAssetWriter for one recording. All sample
+/// Drives the capture streams and an AVAssetWriter for one recording. All sample
 /// processing (video append + real-time audio mix + pause retiming) happens on
 /// `outputQueue`, a single serial queue, so the mutable mixer state needs no
 /// locking. Marked `@unchecked Sendable` on that discipline.
-private final class RecordingSession: NSObject, @unchecked Sendable {
+private nonisolated final class RecordingSession: NSObject, @unchecked Sendable {
     let outputURL: URL
 
     private let outputQueue = DispatchQueue(label: "to.screencast.app.stream-output")
     private let log = Logger(subsystem: "to.screencast.app", category: "RecordingSession")
 
-    private var stream: SCStream?
-    private var writer: AVAssetWriter
+    @MainActor private var stream: SCStream?
+    @MainActor private var systemAudioStream: SCStream?
+    private let displayID: CGDirectDisplayID
+    @MainActor private let configuration = SCStreamConfiguration()
+    @MainActor private var cameraWindowID: CGWindowID?
+    @MainActor private var cameraOnly: Bool
+    @MainActor private(set) var interruption: RecordingError?
+    @MainActor var onInterruption: ((String) -> Void)?
+    private let writer: AVAssetWriter
     private let videoInput: AVAssetWriterInput
     private let pixelAdaptor: AVAssetWriterInputPixelBufferAdaptor
     private let audioInput: AVAssetWriterInput
@@ -112,7 +137,7 @@ private final class RecordingSession: NSObject, @unchecked Sendable {
     private let videoWidth: Int
     private let videoHeight: Int
     private let zoomState: ZoomState?
-    private lazy var ciContext: CIContext = {
+    private static let ciContext: CIContext = {
         if let device = MTLCreateSystemDefaultDevice() {
             return CIContext(mtlDevice: device)
         }
@@ -121,16 +146,13 @@ private final class RecordingSession: NSObject, @unchecked Sendable {
     private let renderColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
     // Timeline state (outputQueue only).
-    private var sessionStarted = false
+    private var acceptsSamples = true
     private var sessionStartPTS: CMTime = .zero
+    private var startedAt: CMTime?
+    private var pausedAt: CMTime?
     private var totalPaused: CMTime = .zero
-    private var latestPTS: CMTime = .zero
-    private var lastWrittenSourceEndPTS: CMTime?
-    private var lastVideoOutputEndPTS: CMTime?
+    private var lastVideo: (frame: CVPixelBuffer, end: CMTime)?
     private var lastAudioOutputEndPTS: CMTime?
-    private var isPaused = false
-    private var pauseAnchor: CMTime = .zero
-    private var resuming = false
     private let videoFrameDuration = CMTime(value: 1, timescale: 60)
 
     // Audio mix state (outputQueue only).
@@ -146,14 +168,18 @@ private final class RecordingSession: NSObject, @unchecked Sendable {
     private var micQueue: [Float] = []
     private let maxMicQueueFloats = 48_000 * 2 * 2  // ~2s of stereo backlog
 
+    @MainActor
     private init(options: RecordingOptions, width: Int, height: Int, zoomState: ZoomState?) throws {
+        self.displayID = options.displayID
+        self.cameraWindowID = options.format.usesCamera ? options.cameraWindowID : nil
+        self.cameraOnly = options.format == .cameraOnly
         self.systemAudioEnabled = options.systemAudio
         self.micEnabled = options.microphone.isOn
         self.videoWidth = width
         self.videoHeight = height
         self.zoomState = zoomState
 
-        let dir = try RecordingEngine.temporaryRecordingsDirectory()
+        let dir = try RecordingLibrary(directory: RecordingLibrary.workingDirectory()).prepareDirectory()
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd 'at' h.mm.ss a"
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -191,70 +217,141 @@ private final class RecordingSession: NSObject, @unchecked Sendable {
 
         super.init()
 
-        if writer.canAdd(videoInput) { writer.add(videoInput) }
-        if writer.canAdd(audioInput) { writer.add(audioInput) }
+        guard writer.canAdd(videoInput) else {
+            throw RecordingError.writerFailed("Cannot encode the selected display size.")
+        }
+        writer.add(videoInput)
+        if systemAudioEnabled || micEnabled {
+            guard writer.canAdd(audioInput) else {
+                throw RecordingError.writerFailed("Cannot encode the selected audio.")
+            }
+            writer.add(audioInput)
+        }
+    }
+
+    /// Exclude the process, including controls and scripts opened later.
+    /// Only the camera is meant to be part of the movie.
+    @MainActor
+    private static func captureFilter(
+        displayID: CGDirectDisplayID, format: CaptureFormat, cameraWindowID: CGWindowID?
+    ) async throws -> (filter: SCContentFilter, display: SCDisplay) {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        try Task.checkCancellation()
+        guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+            throw RecordingError.noDisplay
+        }
+        let pid = ProcessInfo.processInfo.processIdentifier
+        var included: [SCWindow] = []
+        if format.usesCamera {
+            guard let cameraWindowID, let camera = content.windows.first(where: {
+                $0.windowID == cameraWindowID && $0.owningApplication?.processID == pid
+            }) else { throw RecordingError.cameraWindowUnavailable }
+            // Even if the camera window moves or disappears, never show the
+            // desktop, menu bar or other applications in camera-only mode.
+            if format == .cameraOnly {
+                return (SCContentFilter(display: display, including: [camera]), display)
+            }
+            included.append(camera)
+        }
+        guard let app = content.applications.first(where: { $0.processID == pid }) else {
+            throw RecordingError.cannotExcludeControls
+        }
+        let filter = SCContentFilter(display: display, excludingApplications: [app], exceptingWindows: included)
+        return (filter, display)
+    }
+
+    @MainActor
+    func updateCapture(format: CaptureFormat, cameraWindowID: CGWindowID?) async throws {
+        let id = format.usesCamera ? cameraWindowID : nil
+        guard !format.usesCamera || id != nil else { throw RecordingError.cameraWindowUnavailable }
+        let cameraOnly = format == .cameraOnly
+        guard self.cameraWindowID != id || self.cameraOnly != cameraOnly else { return }
+        let (filter, _) = try await Self.captureFilter(displayID: displayID, format: format, cameraWindowID: id)
+        guard let stream else { throw RecordingError.notRecording }
+        try await stream.updateContentFilter(filter)
+        if self.cameraOnly != cameraOnly {
+            try Task.checkCancellation()
+            configuration.showsCursor = !cameraOnly
+            try await stream.updateConfiguration(configuration)
+        }
+        self.cameraWindowID = id
+        self.cameraOnly = cameraOnly
     }
 
     /// Build + start the capture stream and the asset writer.
+    @MainActor
     static func makeAndStart(options: RecordingOptions, zoomState: ZoomState?) async throws -> RecordingSession {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first else {
-            throw RecordingError.noDisplay
-        }
+        let (filter, display) = try await captureFilter(
+            displayID: options.displayID, format: options.format, cameraWindowID: options.cameraWindowID
+        )
+        let (width, height) = try RecordingGeometry.outputSize(
+            displaySize: CGSize(width: display.width, height: display.height),
+            scale: CGFloat(filter.pointPixelScale),
+            region: options.captureRegion
+        )
 
-        let config = SCStreamConfiguration()
-        let scale = await MainActor.run { NSScreen.main?.backingScaleFactor ?? 2 }
-        let width: Int
-        let height: Int
+        let session = try RecordingSession(options: options, width: width, height: height, zoomState: zoomState)
+        let config = session.configuration
         if let region = options.captureRegion {
             config.sourceRect = region
-            width = max(2, Int(region.width * scale))
-            height = max(2, Int(region.height * scale))
-        } else {
-            width = Int(display.width) * Int(scale)
-            height = Int(display.height) * Int(scale)
         }
         config.width = width
         config.height = height
+        config.scalesToFit = true
         config.pixelFormat = kCVPixelFormatType_32BGRA
-        config.showsCursor = true
+        config.showsCursor = options.format != .cameraOnly
         // Steady cadence so live zoom pans/animates smoothly.
         config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
-        config.capturesAudio = options.systemAudio
-        config.sampleRate = 48_000
-        config.channelCount = 2
         config.captureMicrophone = options.microphone.isOn
         if let micID = options.microphone.deviceID {
             config.microphoneCaptureDeviceID = micID
         }
 
-        let session = try RecordingSession(options: options, width: width, height: height, zoomState: zoomState)
-
-        // Capture everything on the main display, including the floating camera
-        // bubble. The caller hides the main control window before start().
-        let filter = SCContentFilter(display: display, excludingWindows: [])
         let stream = SCStream(filter: filter, configuration: config, delegate: session)
-        try stream.addStreamOutput(session, type: .screen, sampleHandlerQueue: session.outputQueue)
-        if options.systemAudio {
-            try stream.addStreamOutput(session, type: .audio, sampleHandlerQueue: session.outputQueue)
-        }
-        if options.microphone.isOn {
-            try stream.addStreamOutput(session, type: .microphone, sampleHandlerQueue: session.outputQueue)
-        }
+        do {
+            try stream.addStreamOutput(session, type: .screen, sampleHandlerQueue: session.outputQueue)
+            if options.microphone.isOn {
+                try stream.addStreamOutput(session, type: .microphone, sampleHandlerQueue: session.outputQueue)
+            }
 
-        guard session.writer.startWriting() else {
-            throw RecordingError.writerFailed(session.writer.error?.localizedDescription ?? "startWriting failed")
+            guard session.writer.startWriting() else {
+                throw RecordingError.writerFailed(session.writer.error?.localizedDescription ?? "startWriting failed")
+            }
+            if options.systemAudio {
+                // ScreenCaptureKit filters audio by application too. Keep
+                // system sound independent of camera-only video and live
+                // filter changes. Never attach a video output to this stream.
+                let audioConfig = SCStreamConfiguration()
+                audioConfig.capturesAudio = true
+                audioConfig.sampleRate = 48_000
+                audioConfig.channelCount = 2
+                audioConfig.width = 2
+                audioConfig.height = 2
+                audioConfig.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+                let audioStream = SCStream(
+                    filter: SCContentFilter(display: display, excludingWindows: []),
+                    configuration: audioConfig, delegate: session
+                )
+                try audioStream.addStreamOutput(session, type: .audio, sampleHandlerQueue: session.outputQueue)
+                session.systemAudioStream = audioStream
+                try await audioStream.startCapture()
+                try Task.checkCancellation()
+                if let failure = session.interruption { throw failure }
+            }
+            session.stream = stream
+            try await stream.startCapture()
+            try Task.checkCancellation()
+            return session
+        } catch {
+            await session.discard()
+            throw error
         }
-        try await stream.startCapture()
-        session.stream = stream
-        return session
     }
 
     func pause() {
         outputQueue.async {
-            guard !self.isPaused else { return }
-            self.isPaused = true
-            self.pauseAnchor = self.lastWrittenSourceEndPTS ?? self.latestPTS
+            guard self.pausedAt == nil else { return }
+            self.pausedAt = CMClockGetTime(CMClockGetHostTimeClock())
             self.micQueue.removeAll(keepingCapacity: true)
             self.systemConverter?.reset()
             self.micConverter?.reset()
@@ -263,28 +360,86 @@ private final class RecordingSession: NSObject, @unchecked Sendable {
 
     func resume() {
         outputQueue.async {
-            guard self.isPaused else { return }
-            self.isPaused = false
-            self.resuming = true
-            self.micQueue.removeAll(keepingCapacity: true)
+            guard let pausedAt = self.pausedAt else { return }
+            if self.startedAt != nil {
+                self.totalPaused = self.totalPaused + (CMClockGetTime(CMClockGetHostTimeClock()) - pausedAt)
+            }
+            self.pausedAt = nil
         }
     }
 
     func finish() async throws -> URL {
-        if let stream {
-            try? await stream.stopCapture()
+        guard let end = await stopCapturing() else {
+            let reason = writer.error?.localizedDescription ?? "No video frames were received."
+            discardOutput()
+            throw RecordingError.writerFailed(reason)
         }
-        // Barrier: let any in-flight sample append complete before finishing.
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            outputQueue.async { cont.resume() }
+        // ScreenCaptureKit skips static frames. With an audio input,
+        // endSession alone can leave the video track shorter than the
+        // movie. Repeat the last encoded image, including any live zoom.
+        let finalPTS = end - videoFrameDuration
+        if let lastVideo, finalPTS >= lastVideo.end,
+           writer.status == .writing, videoInput.isReadyForMoreMediaData {
+            _ = pixelAdaptor.append(lastVideo.frame, withPresentationTime: finalPTS)
         }
-        if videoInput.isReadyForMoreMediaData || writer.status == .writing { videoInput.markAsFinished() }
-        if audioInput.isReadyForMoreMediaData || writer.status == .writing { audioInput.markAsFinished() }
-        await writer.finishWriting()
+        if writer.status == .writing {
+            writer.endSession(atSourceTime: end)
+            for input in writer.inputs { input.markAsFinished() }
+            await writer.finishWriting()
+        }
         if writer.status == .completed {
             return outputURL
         }
-        throw RecordingError.writerFailed(writer.error?.localizedDescription ?? "finishWriting failed")
+        let reason = writer.error?.localizedDescription ?? "finishWriting failed"
+        let fileSize = (try? outputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        if fileSize == 0 {
+            discardOutput()
+            throw RecordingError.writerFailed(reason)
+        }
+        throw RecordingError.writerFailed(reason + " Look in Temporary Recording Files for the unfinished movie.")
+    }
+
+    func discard() async {
+        _ = await stopCapturing()
+        discardOutput()
+    }
+
+    @MainActor
+    private func stopCapturing() async -> CMTime? {
+        // Fence both streams on their shared queue before asynchronous stop.
+        // Measure only unpaused wall time, including a completely static slide.
+        let end: CMTime? = await withCheckedContinuation { continuation in
+            outputQueue.async {
+                self.acceptsSamples = false
+                guard let start = self.startedAt, let videoEnd = self.lastVideo?.end else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let stop = self.pausedAt ?? CMClockGetTime(CMClockGetHostTimeClock())
+                let elapsed = stop - start - self.totalPaused
+                continuation.resume(returning: max(videoEnd, self.lastAudioOutputEndPTS ?? .zero, elapsed))
+            }
+        }
+        if let stream {
+            try? await stream.stopCapture()
+            self.stream = nil
+        }
+        if let systemAudioStream {
+            try? await systemAudioStream.stopCapture()
+            self.systemAudioStream = nil
+        }
+        return end
+    }
+
+    private func discardOutput() {
+        if writer.status == .writing { writer.cancelWriting() }
+        do {
+            try FileManager.default.removeItem(at: outputURL)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            // The writer may already have removed its output.
+        } catch {
+            log.error("Could not discard recording work file: \(error.localizedDescription, privacy: .public)")
+        }
     }
 }
 
@@ -292,43 +447,36 @@ private final class RecordingSession: NSObject, @unchecked Sendable {
 
 extension RecordingSession: SCStreamOutput, SCStreamDelegate {
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard CMSampleBufferDataIsReady(sampleBuffer) else { return }
-        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        guard pts.isValid else { return }
-        latestPTS = pts
+        process(sampleBuffer, type: type)
+    }
 
-        if isPaused { return }
-        if resuming {
-            // Microphone is mixed into system audio and can be delivered before
-            // screen/audio after a long pause. Let a writer-backed track anchor
-            // the resumed timeline.
-            guard type == .screen || type == .audio else { return }
-            if sessionStarted {
-                totalPaused = CMTimeAdd(totalPaused, CMTimeSubtract(pts, pauseAnchor))
-            }
-            resuming = false
+    private func process(_ sampleBuffer: CMSampleBuffer, type: SCStreamOutputType) {
+        guard acceptsSamples, CMSampleBufferDataIsReady(sampleBuffer) else { return }
+        if writer.status == .failed {
+            acceptsSamples = false
+            reportInterruption(.writerFailed(writer.error?.localizedDescription ?? "Encoding stopped."))
+            return
         }
-        if !sessionStarted {
-            // Anchor the output timeline at zero on the first sample of any type.
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard pts.isNumeric, pausedAt == nil else { return }
+        if startedAt == nil {
+            // The independent audio stream can start first. Avoid recording
+            // sound before the first screen image is ready.
+            guard type == .screen, CMSampleBufferGetImageBuffer(sampleBuffer) != nil else { return }
             writer.startSession(atSourceTime: .zero)
             sessionStartPTS = pts
-            sessionStarted = true
+            startedAt = CMClockGetTime(CMClockGetHostTimeClock())
         }
         let outPTS = CMTimeSubtract(CMTimeSubtract(pts, sessionStartPTS), totalPaused)
         guard outPTS >= .zero else { return }
 
         switch type {
         case .screen:
-            let videoPTS = clampedOutputPTS(outPTS, after: lastVideoOutputEndPTS)
-            if appendVideo(sampleBuffer, at: videoPTS) {
-                lastVideoOutputEndPTS = CMTimeAdd(videoPTS, videoFrameDuration)
-                updateLastWrittenSourceEnd(CMTimeAdd(pts, sourceDuration(sampleBuffer, fallback: videoFrameDuration)))
-            }
+            appendVideo(sampleBuffer, at: clampedOutputPTS(outPTS, after: lastVideo?.end))
         case .audio:
             let audioPTS = clampedOutputPTS(outPTS, after: lastAudioOutputEndPTS)
             if let duration = appendMixedAudio(systemBuffer: sampleBuffer, at: audioPTS) {
                 lastAudioOutputEndPTS = CMTimeAdd(audioPTS, duration)
-                updateLastWrittenSourceEnd(CMTimeAdd(pts, sourceDuration(sampleBuffer, fallback: duration)))
             }
         case .microphone:
             if systemAudioEnabled {
@@ -337,7 +485,6 @@ extension RecordingSession: SCStreamOutput, SCStreamDelegate {
                 let audioPTS = clampedOutputPTS(outPTS, after: lastAudioOutputEndPTS)
                 if let duration = appendMicrophoneAudio(sampleBuffer, at: audioPTS) {
                     lastAudioOutputEndPTS = CMTimeAdd(audioPTS, duration)
-                    updateLastWrittenSourceEnd(CMTimeAdd(pts, sourceDuration(sampleBuffer, fallback: duration)))
                 }
             }
         default:
@@ -347,30 +494,43 @@ extension RecordingSession: SCStreamOutput, SCStreamDelegate {
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         log.error("Stream stopped with error: \(error.localizedDescription, privacy: .public)")
+        reportInterruption(.interrupted(error.localizedDescription))
+    }
+
+    private func reportInterruption(_ failure: RecordingError) {
+        Task { @MainActor [weak self] in
+            guard let self, self.interruption == nil else { return }
+            self.interruption = failure
+            self.onInterruption?(failure.localizedDescription)
+        }
     }
 
     // MARK: Video
 
-    private func appendVideo(_ sampleBuffer: CMSampleBuffer, at pts: CMTime) -> Bool {
+    private func appendVideo(_ sampleBuffer: CMSampleBuffer, at pts: CMTime) {
         // Skip idle / blank frames SCStream emits when the screen is static.
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
            let raw = attachments.first?[.status] as? Int,
            let status = SCFrameStatus(rawValue: raw),
-           status != .complete {
-            return false
+           status != .complete && status != .started {
+            return
         }
         guard videoInput.isReadyForMoreMediaData,
-              let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return false }
+              let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
+        let frame: CVPixelBuffer
         if let zoom = zoomState?.sample(pixelWidth: videoWidth, pixelHeight: videoHeight, at: CACurrentMediaTime()),
            let zoomed = renderZoomed(pixelBuffer, factor: zoom.factor, center: zoom.center) {
-            return pixelAdaptor.append(zoomed, withPresentationTime: pts)
+            frame = zoomed
         } else {
-            return pixelAdaptor.append(pixelBuffer, withPresentationTime: pts)
+            frame = pixelBuffer
+        }
+        if pixelAdaptor.append(frame, withPresentationTime: pts) {
+            lastVideo = (frame, pts + videoFrameDuration)
         }
     }
 
-    /// Scale `source` about `center` by `factor` into a fresh pool buffer.
+    /// Magnify the chosen source point into the center of a fresh pool buffer.
     /// Returns nil on any failure so the caller falls back to the raw frame.
     private func renderZoomed(_ source: CVPixelBuffer, factor: CGFloat, center: CGPoint) -> CVPixelBuffer? {
         guard let pool = pixelAdaptor.pixelBufferPool else { return nil }
@@ -378,15 +538,15 @@ extension RecordingSession: SCStreamOutput, SCStreamDelegate {
         guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &output) == kCVReturnSuccess,
               let output else { return nil }
 
-        let transform = CGAffineTransform(translationX: center.x, y: center.y)
+        let bounds = CGRect(x: 0, y: 0, width: videoWidth, height: videoHeight)
+        let transform = CGAffineTransform(translationX: bounds.midX, y: bounds.midY)
             .scaledBy(x: factor, y: factor)
             .translatedBy(x: -center.x, y: -center.y)
-        let bounds = CGRect(x: 0, y: 0, width: videoWidth, height: videoHeight)
         let image = CIImage(cvPixelBuffer: source)
             .transformed(by: transform)
             .clampedToExtent()
             .cropped(to: bounds)
-        ciContext.render(image, to: output, bounds: bounds, colorSpace: renderColorSpace)
+        Self.ciContext.render(image, to: output, bounds: bounds, colorSpace: renderColorSpace)
         return output
     }
 
@@ -511,30 +671,52 @@ extension RecordingSession: SCStreamOutput, SCStreamDelegate {
         return previousEnd
     }
 
-    private func updateLastWrittenSourceEnd(_ pts: CMTime) {
-        if let lastWrittenSourceEndPTS, pts <= lastWrittenSourceEndPTS { return }
-        lastWrittenSourceEndPTS = pts
-    }
-
-    private func sourceDuration(_ sampleBuffer: CMSampleBuffer, fallback: CMTime) -> CMTime {
-        let duration = CMSampleBufferGetDuration(sampleBuffer)
-        if duration.isValid, duration > .zero { return duration }
-        return fallback
-    }
-
     private func audioDuration(frames: Int) -> CMTime {
         CMTime(value: CMTimeValue(frames), timescale: CMTimeScale(mixFormat.sampleRate))
     }
 }
 
+enum RecordingGeometry {
+    /// The source rectangle stays in display-local points. Size the output
+    /// separately, keeping H.264 frames even and within a 4K encoding budget
+    /// for Retina, rotated, and ultrawide displays.
+    static func outputSize(
+        displaySize: CGSize, scale: CGFloat, region: CGRect?
+    ) throws -> (width: Int, height: Int) {
+        let bounds = CGRect(origin: .zero, size: displaySize)
+        guard displaySize.width > 0, displaySize.height > 0,
+              displaySize.width.isFinite, displaySize.height.isFinite,
+              scale.isFinite, scale > 0 else { throw RecordingError.noDisplay }
+        let source = region ?? bounds
+        guard source.size.width > 0, source.size.height > 0, bounds.contains(source) else {
+            throw RecordingError.invalidRegion
+        }
+        let longEdge = max(source.width, source.height)
+        let shortEdge = min(source.width, source.height)
+        let factor = min(scale, 4096 / longEdge, 2304 / shortEdge)
+        func evenPixels(_ points: CGFloat) -> Int {
+            max(2, Int((points * factor / 2).rounded()) * 2)
+        }
+        return (evenPixels(source.width), evenPixels(source.height))
+    }
+}
+
 enum RecordingError: LocalizedError {
     case noDisplay
+    case invalidRegion
+    case cannotExcludeControls
+    case cameraWindowUnavailable
+    case interrupted(String)
     case notRecording
     case writerFailed(String)
 
     var errorDescription: String? {
         switch self {
-        case .noDisplay: return "No display available to capture."
+        case .noDisplay: return "The selected display is unavailable. Choose a connected display."
+        case .invalidRegion: return "The recording area no longer fits the display. Select an area again."
+        case .cannotExcludeControls: return "Couldn’t hide the controls from the recording. Try again."
+        case .cameraWindowUnavailable: return "Couldn’t capture the camera preview. Try again."
+        case .interrupted(let detail): return "Recording stopped unexpectedly. \(detail)"
         case .notRecording: return "Not currently recording."
         case .writerFailed(let detail): return "Recording writer failed: \(detail)"
         }

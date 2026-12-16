@@ -8,11 +8,17 @@ final class RecordingControlsController: RecordingControlsHost {
     private var bar: RecordingControlBar?
 
     func showControls(
+        on screen: NSScreen,
         onStop: @escaping () -> Void,
         onPauseResume: @escaping () -> Void,
         onCycleFormat: @escaping () -> Void
     ) {
-        if window == nil { buildWindow() }
+        let frame = RecordingOverlayLayout.panelFrame(
+            size: RecordingControlBar.contentSize, in: screen.visibleFrame,
+            topInset: 16, previous: window?.frame
+        )
+        if window == nil { buildWindow(frame: frame) }
+        window?.setFrame(frame, display: true)
         bar?.onStop = onStop
         bar?.onPauseResume = onPauseResume
         bar?.onCycleFormat = onCycleFormat
@@ -32,14 +38,8 @@ final class RecordingControlsController: RecordingControlsHost {
     func setFormat(_ format: CaptureFormat) { bar?.setFormat(format) }
     func setZoomActive(_ active: Bool) { bar?.setZoomActive(active) }
 
-    private func buildWindow() {
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let size = RecordingControlBar.contentSize
-        let origin = NSPoint(x: visible.midX - size.width / 2,
-                             y: visible.maxY - size.height - 16)
-        let frame = NSRect(origin: origin, size: size)
-
+    private func buildWindow(frame: NSRect) {
+        let size = frame.size
         let panel = NonactivatingPanel(
             contentRect: frame,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -47,11 +47,14 @@ final class RecordingControlsController: RecordingControlsHost {
             defer: false
         )
         // Above the camera-fill window so the controls stay clickable.
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
+        panel.level = RecordingControlBar.windowLevel
+        panel.hidesOnDeactivate = false
+        panel.canHide = false
+        panel.allowsToolTipsWhenApplicationIsInactive = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.sharingType = .none  // exclude from screen capture
+        panel.sharingType = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.isMovableByWindowBackground = true
 

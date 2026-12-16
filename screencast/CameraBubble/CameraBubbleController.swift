@@ -7,6 +7,11 @@ import OSLog
 final class CameraBubbleController {
     var onCaptureFailure: (() -> Void)?
 
+    var cameraWindowID: CGWindowID? {
+        guard let window, window.isVisible, window.windowNumber > 0 else { return nil }
+        return CGWindowID(exactly: window.windowNumber)
+    }
+
     private var window: NSPanel?
     private var captureSession: ManagedCameraCaptureSession?
     private var captureObservers: [NSObjectProtocol] = []
@@ -18,19 +23,20 @@ final class CameraBubbleController {
     private let diameter: CGFloat = 160
     /// Bubble size multiplier toggled by double-clicking the bubble (1× / 2×).
     private var bubbleScale: CGFloat = 1
-    /// Captured area of the current recording, used to keep the bubble in view.
-    private var currentRegion: CGRect?
+    /// Freeze the recording's global geometry, even when another display gains focus.
+    private var captureFrame = CGRect.zero
 
     /// Apply a filming format. Warms the camera (awaiting a live frame) when the
     /// format needs it, then sizes/styles the window: hidden, a bottom-right
     /// bubble, a fixed presenter cutout, or filling the captured area. `region`
     /// is the captured area in display points (top-left origin) or nil for full screen.
     @discardableResult
-    func apply(format: CaptureFormat, deviceID: String? = nil, region: CGRect? = nil) async -> Bool {
+    func apply(format: CaptureFormat, deviceID: String? = nil, region: CGRect? = nil,
+               on screen: NSScreen) async -> Bool {
         applyGeneration &+= 1
         let generation = applyGeneration
         currentFormat = format
-        currentRegion = region
+        captureFrame = CaptureDisplay.globalRect(region: region, in: screen.frame)
         presenterProcessor?.setActive(generation: nil)
         (window?.contentView as? CameraBubbleView)?.presenterImage = nil
         guard format.usesCamera else {
@@ -39,6 +45,11 @@ final class CameraBubbleController {
             return true
         }
         if window == nil { buildWindow() }
+        if format == .cameraOnly, let window, window.isVisible {
+            // Keep an opaque frame over the desktop during a live transition,
+            // even if the camera fails before the next frame is ready.
+            coverCaptureArea(with: window)
+        }
         if format == .presenter {
             // Never expose an unsegmented camera frame while Presenter warms up.
             (window?.contentView as? CameraBubbleView)?.previewLayer?.isHidden = true
@@ -47,7 +58,7 @@ final class CameraBubbleController {
         let cameraReady = await ensureRunning(deviceID: deviceID, generation: generation)
         guard generation == applyGeneration else { return false }
         guard cameraReady else {
-            window?.orderOut(nil)
+            if format != .cameraOnly { window?.orderOut(nil) }
             return false
         }
         guard let window, let host = window.contentView as? CameraBubbleView else {
@@ -58,28 +69,26 @@ final class CameraBubbleController {
         host.presenterLayer.isHidden = format != .presenter
         host.previewLayer?.isHidden = format == .presenter
         window.hasShadow = format == .screenAndCamera
-        window.isMovableByWindowBackground = format == .screenAndCamera
         switch format {
         case .screenAndCamera:
             host.circular = true
+            host.dragBounds = captureFrame
             host.layer?.borderWidth = 3
             host.layer?.backgroundColor = NSColor.clear.cgColor
             window.ignoresMouseEvents = false
-            window.setFrame(bubbleFrame(region: region), display: true)
+            let frame = RecordingOverlayLayout.bubbleFrame(
+                diameter: diameter * bubbleScale, in: region == nil ? screen.visibleFrame : captureFrame,
+                inset: region == nil ? 32 : 24
+            )
+            window.setFrame(frame, display: true)
         case .presenter:
             host.circular = false
             host.layer?.borderWidth = 0
             host.layer?.backgroundColor = NSColor.clear.cgColor
             window.ignoresMouseEvents = true
-            window.setFrame(fillFrame(region: region), display: true)
+            window.setFrame(captureFrame, display: true)
         case .cameraOnly:
-            host.circular = false
-            host.layer?.borderWidth = 0
-            // Keep an opaque underlay beneath the preview so compositor gaps
-            // or a late preview-layer teardown can never reveal the desktop.
-            host.layer?.backgroundColor = NSColor.black.cgColor
-            window.ignoresMouseEvents = true
-            window.setFrame(fillFrame(region: region), display: true)
+            coverCaptureArea(with: window)
         case .screenOnly:
             break  // handled by the guard above
         }
@@ -87,6 +96,18 @@ final class CameraBubbleController {
         host.layoutSubtreeIfNeeded()
         window.orderFrontRegardless()
         return true
+    }
+
+    private func coverCaptureArea(with window: NSPanel) {
+        guard let host = window.contentView as? CameraBubbleView else { return }
+        host.circular = false
+        host.layer?.borderWidth = 0
+        host.layer?.backgroundColor = NSColor.black.cgColor
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.setFrame(captureFrame, display: true)
+        host.needsLayout = true
+        host.layoutSubtreeIfNeeded()
     }
 
     func hide() {
@@ -106,18 +127,7 @@ final class CameraBubbleController {
         applyGeneration &+= 1
         currentFormat = .screenOnly
         let shouldPresent = window?.isVisible == true
-        if shouldPresent, let window,
-           let host = window.contentView as? CameraBubbleView {
-            host.circular = false
-            host.layer?.borderWidth = 0
-            host.layer?.backgroundColor = NSColor.black.cgColor
-            window.hasShadow = false
-            window.isMovableByWindowBackground = false
-            window.ignoresMouseEvents = true
-            window.setFrame(fillFrame(region: currentRegion), display: true)
-            host.needsLayout = true
-            host.layoutSubtreeIfNeeded()
-        }
+        if shouldPresent, let window { coverCaptureArea(with: window) }
 
         // removeCaptureObservers() runs inside detachSession() before the stop
         // is enqueued, so this intentional teardown cannot recurse via callbacks.
@@ -132,24 +142,14 @@ final class CameraBubbleController {
     func toggleBubbleSize() {
         guard let window, let host = window.contentView as? CameraBubbleView, host.circular else { return }
         bubbleScale = bubbleScale == 1 ? 2 : 1
-        let side = diameter * bubbleScale
         let old = window.frame
-        let center = NSPoint(x: old.midX, y: old.midY)
-        let frame = NSRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
-        window.setFrame(clampToCaptureArea(frame), display: true)
+        let frame = RecordingOverlayLayout.bubbleFrame(
+            diameter: diameter * bubbleScale, in: captureFrame, inset: 0,
+            center: NSPoint(x: old.midX, y: old.midY)
+        )
+        window.setFrame(frame, display: true)
         host.needsLayout = true
         host.layoutSubtreeIfNeeded()
-    }
-
-    /// Keep a frame within the captured area so the bubble stays in the recording.
-    private func clampToCaptureArea(_ frame: NSRect) -> NSRect {
-        let area = fillFrame(region: currentRegion)
-        var f = frame
-        if f.maxX > area.maxX { f.origin.x = area.maxX - f.width }
-        if f.minX < area.minX { f.origin.x = area.minX }
-        if f.maxY > area.maxY { f.origin.y = area.maxY - f.height }
-        if f.minY < area.minY { f.origin.y = area.minY }
-        return f
     }
 
     // MARK: - Window
@@ -164,11 +164,13 @@ final class CameraBubbleController {
             defer: false
         )
         panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.canHide = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.isMovableByWindowBackground = true
+        panel.isMovable = false  // The view handles dragging inside the capture bounds.
         panel.ignoresMouseEvents = false
 
         let host = CameraBubbleView(frame: NSRect(origin: .zero, size: frame.size))
@@ -188,41 +190,14 @@ final class CameraBubbleController {
         }
     }
 
-    private func bubbleFrame(region: CGRect?) -> NSRect {
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let side = diameter * bubbleScale
-        let size = NSSize(width: side, height: side)
-        if let region, let screen {
-            let inset: CGFloat = 24
-            let f = screen.frame
-            return NSRect(x: f.minX + region.maxX - size.width - inset,
-                          y: f.maxY - region.maxY + inset,
-                          width: size.width, height: size.height)
-        }
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        return NSRect(x: visible.maxX - size.width - 32, y: visible.minY + 32,
-                      width: size.width, height: size.height)
-    }
-
-    /// Frame that fills the captured area (region or whole display).
-    private func fillFrame(region: CGRect?) -> NSRect {
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let f = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        if let region {
-            return NSRect(x: f.minX + region.minX, y: f.maxY - region.maxY,
-                          width: region.width, height: region.height)
-        }
-        return f
-    }
-
     // MARK: - Capture session
 
     private func ensureRunning(deviceID: String?, generation: Int) async -> Bool {
         guard let host = window?.contentView as? CameraBubbleView else { return false }
 
         let resolved: AVCaptureDevice?
-        if let deviceID, let device = AVCaptureDevice(uniqueID: deviceID) {
-            resolved = device
+        if let deviceID {
+            resolved = AVCaptureDevice(uniqueID: deviceID)
         } else {
             resolved = AVCaptureDevice.default(for: .video)
         }
@@ -631,6 +606,8 @@ private final class CameraBubbleView: NSView {
     /// Round the view into a circle (bubble) vs transparent/rectangular framing.
     var circular: Bool = true
     var onDoubleClick: (() -> Void)?
+    var dragBounds = CGRect.zero
+    private var dragOffset: CGPoint?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -658,12 +635,25 @@ private final class CameraBubbleView: NSView {
     // Double-click toggles the bubble size; a single click-drag moves it.
     // Only in bubble mode (camera-only fills the screen and ignores clicks).
     override func mouseDown(with event: NSEvent) {
+        dragOffset = nil
         guard circular else { return }
         if event.clickCount == 2 {
             onDoubleClick?()
             return
         }
-        window?.performDrag(with: event)
+        dragOffset = event.locationInWindow
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard circular, let window, let dragOffset else { return }
+        let point = window.convertPoint(toScreen: event.locationInWindow)
+        let origin = CGPoint(x: point.x - dragOffset.x, y: point.y - dragOffset.y)
+        let frame = CGRect(origin: origin, size: window.frame.size)
+        window.setFrameOrigin(RecordingOverlayLayout.clamped(frame, to: dragBounds).origin)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragOffset = nil
     }
 
     override func resetCursorRects() {

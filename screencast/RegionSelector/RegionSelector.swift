@@ -2,76 +2,87 @@ import AppKit
 
 @MainActor
 final class RegionSelector {
-    private var window: NSWindow?
-    private var completion: ((CGRect?) -> Void)?
+    struct Selection {
+        let displayID: CGDirectDisplayID
+        let rect: CGRect
+    }
 
-    /// Presents a full-screen overlay on the main display and reports back the
-    /// selected rect in **display coordinates** (points, top-left origin),
-    /// or `nil` if the user cancelled (pressed ESC / clicked without dragging).
-    /// When `aspect` has a fixed ratio, the drag is locked to it.
-    func select(aspect: CaptureAspect = .free, completion: @escaping (CGRect?) -> Void) {
+    private var windows: [NSWindow] = []
+    private var completion: ((Selection?) -> Void)?
+
+    /// Each screen gets its own local coordinate space. A drag belongs to the
+    /// screen where it began, even if the pointer crosses into another screen.
+    func select(aspect: CaptureAspect, completion: @escaping (Selection?) -> Void) {
         cancel()
         self.completion = completion
+        for screen in NSScreen.screens {
+            guard let id = screen.captureID else { continue }
+            let frame = screen.frame
+            let win = SelectionWindow(contentRect: frame, styleMask: .borderless,
+                                      backing: .buffered, defer: false)
+            win.level = .screenSaver
+            win.backgroundColor = .clear
+            win.isOpaque = false
+            win.acceptsMouseMovedEvents = true
+            win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+            win.hasShadow = false
+            win.setFrame(frame, display: false)
 
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else {
-            completion(nil)
-            return
+            let view = RegionSelectionView(frame: NSRect(origin: .zero, size: frame.size))
+            view.aspectRatio = aspect.ratio
+            view.onConfirm = { [weak self] rect in
+                let local = CGRect(x: rect.minX, y: frame.height - rect.maxY,
+                                   width: rect.width, height: rect.height)
+                self?.finish(with: Selection(displayID: id, rect: local))
+            }
+            view.onCancel = { [weak self] in self?.cancel() }
+            win.contentView = view
+            win.makeFirstResponder(view)
+            windows.append(win)
+            win.orderFrontRegardless()
         }
-
-        let win = NSWindow(
-            contentRect: screen.frame,
-            styleMask: .borderless,
-            backing: .buffered,
-            defer: false,
-            screen: screen
-        )
-        win.level = .screenSaver
-        win.backgroundColor = .clear
-        win.isOpaque = false
-        win.ignoresMouseEvents = false
-        win.acceptsMouseMovedEvents = true
-        win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        win.hasShadow = false
-
-        let view = RegionSelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
-        view.aspectRatio = aspect.ratio
-        view.onConfirm = { [weak self] viewRect in
-            // viewRect is bottom-left origin in view coords. The view fills the
-            // screen, so flip Y to get top-left origin display coords.
-            let displayRect = CGRect(
-                x: viewRect.minX,
-                y: screen.frame.height - viewRect.maxY,
-                width: viewRect.width,
-                height: viewRect.height
-            )
-            self?.finish(with: displayRect)
-        }
-        view.onCancel = { [weak self] in self?.finish(with: nil) }
-
-        win.contentView = view
-        self.window = win
-        win.makeKeyAndOrderFront(nil)
-        win.makeFirstResponder(view)
-        NSApp.activate(ignoringOtherApps: true)
+        guard let first = windows.first else { cancel(); return }
+        NSApp.activate()
+        first.makeKey()
         NSCursor.crosshair.set()
     }
 
-    func cancel() {
-        completion?(nil)
-        completion = nil
-        window?.orderOut(nil)
-        window = nil
-        NSCursor.arrow.set()
+    static func selectionRect(from s: CGPoint, to point: CGPoint,
+                              in bounds: CGRect, aspectRatio: CGFloat?) -> CGRect {
+        let e = CGPoint(x: min(max(bounds.minX, point.x), bounds.maxX),
+                        y: min(max(bounds.minY, point.y), bounds.maxY))
+        let dx = e.x - s.x
+        let dy = e.y - s.y
+        var w = abs(dx)
+        var h = abs(dy)
+        if let ratio = aspectRatio, w > 0, h > 0 {
+            if w / h > ratio {
+                w = h * ratio
+            } else {
+                h = w / ratio
+            }
+        }
+        let x = dx >= 0 ? s.x : s.x - w
+        let y = dy >= 0 ? s.y : s.y - h
+        return NSRect(x: x, y: y, width: w, height: h)
     }
 
-    private func finish(with rect: CGRect?) {
+    func cancel() {
+        if completion != nil { finish(with: nil) }
+    }
+
+    private func finish(with selection: Selection?) {
         let cb = completion
         completion = nil
-        window?.orderOut(nil)
-        window = nil
+        windows.forEach { $0.orderOut(nil) }
+        windows.removeAll()
         NSCursor.arrow.set()
-        cb?(rect)
+        cb?(selection)
     }
+}
+
+private final class SelectionWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
 }
 
 private final class RegionSelectionView: NSView {
@@ -95,20 +106,7 @@ private final class RegionSelectionView: NSView {
     /// the start point and growing toward the cursor.
     private func currentRect() -> NSRect {
         guard let s = dragStart, let e = dragEnd else { return .zero }
-        let dx = e.x - s.x
-        let dy = e.y - s.y
-        var w = abs(dx)
-        var h = abs(dy)
-        if let ratio = aspectRatio, w > 0, h > 0 {
-            if w / h > ratio {
-                w = h * ratio
-            } else {
-                h = w / ratio
-            }
-        }
-        let x = dx >= 0 ? s.x : s.x - w
-        let y = dy >= 0 ? s.y : s.y - h
-        return NSRect(x: x, y: y, width: w, height: h)
+        return RegionSelector.selectionRect(from: s, to: e, in: bounds, aspectRatio: aspectRatio)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -127,6 +125,7 @@ private final class RegionSelectionView: NSView {
             onCancel?()
             return
         }
+        dragEnd = convert(event.locationInWindow, from: nil)
         let rect = currentRect()
         if rect.width >= 12 && rect.height >= 12 {
             onConfirm?(rect)
@@ -165,7 +164,7 @@ private final class RegionSelectionView: NSView {
         path.stroke()
 
         // Size readout above the rect (or below, if near top).
-        let label = "\(Int(rect.width)) × \(Int(rect.height))"
+        let label = "\(Int(rect.width)) × \(Int(rect.height)) pt"
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
             .foregroundColor: NSColor.white,
@@ -178,6 +177,8 @@ private final class RegionSelectionView: NSView {
         if origin.y + size.height + pad * 2 > bounds.maxY {
             origin.y = rect.minY - size.height - pad * 2 - 6
         }
+        origin.x = min(max(bounds.minX, origin.x), bounds.maxX - size.width - pad * 2)
+        origin.y = max(bounds.minY, origin.y)
         let chip = NSRect(x: origin.x, y: origin.y,
                           width: size.width + pad * 2, height: size.height + pad * 2)
         let chipPath = NSBezierPath(roundedRect: chip, xRadius: 6, yRadius: 6)
@@ -187,7 +188,7 @@ private final class RegionSelectionView: NSView {
     }
 
     private func drawHint() {
-        let label = "Drag to select an area  ·  ESC to cancel"
+        let label = "Drag to select an area  ·  Esc to cancel"
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium),
             .foregroundColor: NSColor.white.withAlphaComponent(0.85),

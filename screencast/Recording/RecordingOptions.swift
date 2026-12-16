@@ -1,6 +1,13 @@
 import Foundation
+import CoreGraphics
 
 struct RecordingOptions: Sendable {
+    /// The same screen is used for capture, region coordinates, and all overlays.
+    var displayID: CGDirectDisplayID = CGMainDisplayID()
+
+    /// Only the camera panel is included from our own app.
+    var cameraWindowID: CGWindowID?
+
     /// What the recording shows. Switchable live while recording.
     var format: CaptureFormat = .screenOnly
 
@@ -10,10 +17,10 @@ struct RecordingOptions: Sendable {
     /// Microphone selection: off, system default, or a specific device.
     var microphone: MicrophoneSelection = .off
 
-    /// Capture audio produced by apps on the selected display.
+    /// Capture system audio across the Mac.
     var systemAudio: Bool = true
 
-    /// Rectangle to capture, in **points**, top-left origin, relative to the main display.
+    /// Rectangle to capture, in **points**, top-left origin, relative to the selected display.
     /// `nil` = full screen.
     var captureRegion: CGRect? = nil
 
