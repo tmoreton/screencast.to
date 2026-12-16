@@ -5,6 +5,11 @@ struct RecordingOptions: Sendable {
     /// The same screen is used for capture, region coordinates, and all overlays.
     var displayID: CGDirectDisplayID = CGMainDisplayID()
 
+    /// A window and a display region are mutually exclusive.
+    var window: CaptureWindow?
+    var quality: RecordingQuality = .automatic
+    var highlightClicks: Bool = false
+
     /// Only the camera panel is included from our own app.
     var cameraWindowID: CGWindowID?
 
@@ -21,11 +26,50 @@ struct RecordingOptions: Sendable {
     var systemAudio: Bool = true
 
     /// Rectangle to capture, in **points**, top-left origin, relative to the selected display.
-    /// `nil` = full screen.
+    /// `nil` = entire display or selected window.
     var captureRegion: CGRect? = nil
 
     /// Aspect ratio the current region was selected with (for display only).
     var captureAspect: CaptureAspect = .free
+}
+
+/// A transient selection. Re-resolve the ID and owning process when capture starts.
+struct CaptureWindow: Identifiable, Equatable, Sendable {
+    let id: CGWindowID
+    let processID: pid_t
+    let title: String
+    let appName: String
+    let displayID: CGDirectDisplayID
+    let frame: CGRect // global AppKit points
+
+    var menuLabel: String {
+        if title.isEmpty { return "\(appName) — \(Int(frame.width)) × \(Int(frame.height))" }
+        return title == appName ? appName : "\(appName) — \(title)"
+    }
+}
+
+/// Maximum frame dimensions. Preserve the source aspect ratio and never
+/// enlarge smaller sources just to meet a preset.
+enum RecordingQuality: String, CaseIterable, Sendable {
+    case automatic, hd720, hd1080, uhd4K
+
+    var menuLabel: String {
+        switch self {
+        case .automatic: return "Automatic"
+        case .hd720: return "720p"
+        case .hd1080: return "1080p"
+        case .uhd4K: return "4K"
+        }
+    }
+
+    var limit: (long: CGFloat, short: CGFloat) {
+        switch self {
+        case .automatic: return (4096, 2304)
+        case .hd720: return (1280, 720)
+        case .hd1080: return (1920, 1080)
+        case .uhd4K: return (3840, 2160)
+        }
+    }
 }
 
 /// Aspect-ratio constraint for region selection so recordings fit common

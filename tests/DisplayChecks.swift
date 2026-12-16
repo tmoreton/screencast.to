@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 
 @main
 @MainActor
@@ -71,6 +72,117 @@ struct DisplayChecks {
                 preconditionFailure("Invalid local crop accepted")
             } catch RecordingError.invalidRegion {}
         }
-        print("Display checks passed for duplicate names, topology changes, regions, overlays, zoom and output sizes.")
+        try checkWindowCapture(displays)
+        try checkQuality()
+        checkClicksAndAudio()
+        print("Display checks passed for displays, regions, overlays, zoom, windows, quality, clicks and microphone levels.")
+    }
+
+    private static func checkWindowCapture(_ displays: [CaptureDisplay]) throws {
+        let owner: pid_t = 999999
+        let left = CGRect(x: -700, y: 800, width: 900, height: 400)
+        func candidate(frame: CGRect, pid: pid_t = 999999, visible: Bool = true, layer: Int = 0) -> CaptureWindow? {
+            CaptureWindow(id: 4, processID: pid, appName: "Notes", title: "  My notes  ",
+                          layer: layer, isOnScreen: visible, quartzFrame: frame, displays: displays)
+        }
+        guard let window = candidate(frame: left) else { preconditionFailure("Visible window missing") }
+        precondition(window.displayID == displays[1].id && window.frame.minY == 240)
+        precondition(window.menuLabel == "Notes — My notes")
+        precondition(candidate(frame: left, pid: ProcessInfo.processInfo.processIdentifier) == nil)
+        precondition(candidate(frame: left, visible: false) == nil)
+        precondition(candidate(frame: left, layer: 5) == nil)
+        precondition(candidate(frame: left.offsetBy(dx: -5000, dy: 0)) == nil)
+        precondition(!window.matches(id: 4, processID: 7) && !window.matches(id: 5, processID: owner))
+
+        let above = CGRect(x: 600, y: -1200, width: 600, height: 600)
+        precondition(candidate(frame: above)?.displayID == displays[2].id)
+        var data: [String: Any] = [
+            kCGWindowNumber as String: NSNumber(value: window.id),
+            kCGWindowOwnerPID as String: NSNumber(value: owner),
+            kCGWindowIsOnscreen as String: true,
+            kCGWindowBounds as String: above.dictionaryRepresentation
+        ]
+        let height = displays[0].frame.height
+        guard let moved = window.visibleFrame(data, primaryHeight: height) else { preconditionFailure("Moved window missing") }
+        precondition(moved == candidate(frame: above)?.frame)
+        let zoom = CaptureWindow.zoomRect(frame: moved, output: CGSize(width: 900, height: 400))
+        precondition(zoom == CGRect(x: 225, y: 2040, width: 1350, height: 600))
+        data[kCGWindowOwnerPID as String] = 7
+        precondition(window.visibleFrame(data, primaryHeight: height) == nil)
+        data[kCGWindowOwnerPID as String] = owner
+        data[kCGWindowIsOnscreen as String] = nil
+        precondition(window.visibleFrame(data, primaryHeight: height) == nil)
+        precondition(window.visibleFrame([:], primaryHeight: height) == nil)
+
+        var options = RecordingOptions(window: window)
+        try options.validateCaptureSource()
+        for format in CaptureFormat.allCases {
+            options.format = format
+            options.captureRegion = format == .screenOnly ? left : nil
+            do {
+                try options.validateCaptureSource()
+                preconditionFailure("Window recording accepted a crop or a camera overlay")
+            } catch RecordingError.invalidWindowMode {}
+        }
+    }
+
+    private static func checkQuality() throws {
+        let presets: [(RecordingQuality, Int, Int)] = [
+            (.automatic, 4096, 2304), (.hd720, 1280, 720), (.hd1080, 1920, 1080), (.uhd4K, 3840, 2160)
+        ]
+        for (quality, width, height) in presets {
+            let portrait = try RecordingGeometry.outputSize(displaySize: CGSize(width: 2160, height: 3840),
+                                                             scale: 2, region: nil, quality: quality)
+            precondition(portrait == (height, width))
+            let small = try RecordingGeometry.outputSize(displaySize: CGSize(width: 1440, height: 900), scale: 1,
+                                                         region: CGRect(x: 10, y: 10, width: 640, height: 480), quality: quality)
+            precondition(small == (640, 480))
+        }
+        let ultrawide = try RecordingGeometry.outputSize(displaySize: CGSize(width: 5120, height: 1440),
+                                                         scale: 1, region: nil, quality: .hd1080)
+        precondition(ultrawide == (1920, 540))
+    }
+
+    private static func checkClicksAndAudio() {
+        let config = SCStreamConfiguration()
+        for format in CaptureFormat.allCases + [.screenOnly] {
+            config.setCursor(format: format, highlightClicks: true)
+            precondition(config.showsCursor == (format != .cameraOnly))
+            precondition(config.showMouseClicks == config.showsCursor)
+        }
+        config.setCursor(format: .screenOnly, highlightClicks: false)
+        precondition(!config.showMouseClicks && config.showsCursor)
+
+        var meter = MicrophoneLevelAccumulator()
+        func level(_ amplitude: Float, count: Int = 7680) -> Float? {
+            Array(repeating: amplitude, count: count).withUnsafeBufferPointer { meter.measure($0) }
+        }
+        precondition(level(0) == 0)
+        precondition(level(0.1, count: 3840) == nil)
+        precondition(abs((level(-0.1, count: 3840) ?? 0) - 2 / 3) < 0.001)
+        precondition(level(1.2) == 1)
+        precondition(level(.nan) == 0)
+
+        var signal = MicrophoneSignal(now: 1)
+        signal.update(0.01, now: 8)
+        precondition(!signal.silent)
+        signal.update(now: 9)
+        precondition(signal.silent && signal.level == 0)
+        signal.update(0.7, now: 10)
+        precondition(!signal.silent && signal.level == 0.7)
+        signal.update(now: 10.5)
+        precondition(!signal.silent && signal.level == 0)
+        signal.update(now: 18)
+        precondition(signal.silent) // microphone stopped delivering samples
+        let meterUI = MicrophoneMeter()
+        meterUI.start()
+        meterUI.receive(0.9)
+        precondition(meterUI.signal?.level == 0.9)
+        meterUI.stop()
+        meterUI.receive(0.8)
+        precondition(meterUI.signal == nil)
+        meterUI.start()
+        precondition(meterUI.signal?.silent == false && meterUI.signal?.level == 0)
+        meterUI.stop()
     }
 }

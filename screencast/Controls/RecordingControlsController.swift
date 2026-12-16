@@ -11,7 +11,9 @@ final class RecordingControlsController: RecordingControlsHost {
         on screen: NSScreen,
         onStop: @escaping () -> Void,
         onPauseResume: @escaping () -> Void,
-        onCycleFormat: @escaping () -> Void
+        onCycleFormat: @escaping () -> Void,
+        onRestart: @escaping () -> Void,
+        onDiscard: @escaping () -> Void
     ) {
         let frame = RecordingOverlayLayout.panelFrame(
             size: RecordingControlBar.contentSize, in: screen.visibleFrame,
@@ -22,6 +24,8 @@ final class RecordingControlsController: RecordingControlsHost {
         bar?.onStop = onStop
         bar?.onPauseResume = onPauseResume
         bar?.onCycleFormat = onCycleFormat
+        bar?.onRestart = onRestart
+        bar?.onDiscard = onDiscard
         bar?.end()
         window?.orderFrontRegardless()
     }
@@ -36,7 +40,9 @@ final class RecordingControlsController: RecordingControlsHost {
     func beginRecording() { bar?.begin() }
     func setPaused(_ paused: Bool) { bar?.setPaused(paused) }
     func setFormat(_ format: CaptureFormat) { bar?.setFormat(format) }
+    func setFormatEnabled(_ enabled: Bool) { bar?.setFormatEnabled(enabled) }
     func setZoomActive(_ active: Bool) { bar?.setZoomActive(active) }
+    func setMicrophone(level: Double?, silent: Bool) { bar?.setMicrophone(level: level, silent: silent) }
 
     private func buildWindow(frame: NSRect) {
         let size = frame.size

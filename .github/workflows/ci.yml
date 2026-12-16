@@ -24,6 +24,9 @@ jobs:
       - name: Check display selection, recording geometry and zoom
         if: matrix.scheme == 'screencast' && matrix.configuration == 'Debug'
         run: scripts/check-displays.sh
+      - name: Check recording preferences and shortcuts
+        if: matrix.scheme == 'screencast' && matrix.configuration == 'Debug'
+        run: scripts/check-settings.sh
       - name: Check anonymous Mac uploads
         if: matrix.scheme == 'screencast' && matrix.configuration == 'Debug'
         run: scripts/check-website-sharing.sh

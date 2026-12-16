@@ -13,19 +13,23 @@ struct MenuBarView: View {
             header
             Divider()
 
-            primary
-                .padding(12)
-            Divider()
+            if state.choosingWindow {
+                WindowChooser(state: state, height: min(320, contentLimit))
+            } else {
+                primary
+                    .padding(12)
+                Divider()
 
-            // Keep Start/Stop and the footer reachable on short displays, even
-            // with a long error, the script editor and all recent files visible.
-            ViewThatFits(in: .vertical) {
-                content.fixedSize(horizontal: false, vertical: true)
-                ScrollView { content }
-                    .frame(height: contentLimit)
+                // Keep Start/Stop and the footer reachable on short displays, even
+                // with a long error, the script editor and all recent files visible.
+                ViewThatFits(in: .vertical) {
+                    content.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { content }
+                        .frame(height: contentLimit)
+                }
+                .frame(maxHeight: contentLimit)
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxHeight: contentLimit)
-            .fixedSize(horizontal: false, vertical: true)
 
             Divider()
             footer
@@ -56,7 +60,12 @@ struct MenuBarView: View {
             state.refreshOptionalInputAvailability()
         }
         .onChange(of: state.options.microphone) {
+            if state.microphoneMeter.testing { state.microphoneMeter.stop() }
             state.refreshOptionalInputAvailability()
+        }
+        .onDisappear {
+            if state.microphoneMeter.testing { state.microphoneMeter.stop() }
+            state.finishChoosingWindow()
         }
     }
 
@@ -73,10 +82,19 @@ struct MenuBarView: View {
             if state.isBusy {
                 if let display = state.selectedDisplay, state.isActive || state.isStarting {
                     VStack(alignment: .leading, spacing: 4) {
-                        Label(display.label(in: state.displays), systemImage: "display")
-                            .fontWeight(.medium)
-                        Text("\(state.currentFormat.menuLabel) · \(areaSummary) · \(audioSummary)")
-                            .foregroundStyle(.secondary)
+                        if let window = state.options.window {
+                            Label(window.menuLabel, systemImage: "macwindow")
+                                .fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                            Text(audioSummary).foregroundStyle(.secondary)
+                        } else {
+                            Label(display.label(in: state.displays), systemImage: "display")
+                                .fontWeight(.medium)
+                            Text("\(state.currentFormat.menuLabel) · \(areaSummary) · \(audioSummary)")
+                                .foregroundStyle(.secondary)
+                        }
+                        if state.isRecording && state.options.microphone.isOn {
+                            microphoneRow
+                        }
                     }
                     .font(.system(size: 12))
                     .padding(12)
@@ -84,7 +102,9 @@ struct MenuBarView: View {
             } else {
                 captureSection
                 Divider()
-                teleprompterSection
+                RecordingSettingsView(settings: state.settings, options: $state.options) {
+                    teleprompterSection
+                }
                 if !state.recordings.isEmpty {
                     Divider()
                     recordingsList
@@ -126,7 +146,8 @@ struct MenuBarView: View {
     private var statusText: some View {
         switch state.phase {
         case .idle:
-            if state.selectedDisplay == nil { Text("Choose a display") }
+            if state.choosingWindow { Text("Selecting") }
+            else if state.selectedDisplay == nil { Text("Choose a source") }
             else if state.needsScreenAccess { Text("Setup required") }
             else { Text("Ready") }
         case .starting(let remaining):
@@ -139,6 +160,8 @@ struct MenuBarView: View {
         case .paused: Text("Paused")
         case .saving: Text("Saving…")
         case .cancelling: Text("Cancelling…")
+        case .restarting: Text("Restarting…")
+        case .discarding: Text("Discarding…")
         }
     }
 
@@ -235,11 +258,11 @@ struct MenuBarView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.orange)
             }
-        case .saving, .cancelling:
+        case .saving, .cancelling, .restarting, .discarding:
             HStack(spacing: 8) {
                 ProgressView()
                     .controlSize(.small)
-                Text(state.phase == .saving ? "Saving recording…" : "Cancelling…")
+                statusText
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -252,6 +275,9 @@ struct MenuBarView: View {
                              (state.needsScreenAccess ? "Set Up Screen Recording…" : "Start Recording"))
                             .fontWeight(.semibold)
                         Spacer()
+                        if let shortcut = state.settings.recordShortcutLabel, !state.needsScreenAccess {
+                            Text(shortcut).font(.caption).opacity(0.85)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -261,16 +287,28 @@ struct MenuBarView: View {
                 .tint(state.isActive ? .red : .accentColor)
 
                 if state.isActive {
-                    Button(action: { state.togglePauseResume() }) {
-                        HStack(spacing: 6) {
-                            Image(systemName: state.isPaused ? "play.fill" : "pause.fill")
-                            Text(state.isPaused ? "Resume" : "Pause")
-                                .fontWeight(.medium)
+                    HStack {
+                        Button(action: { state.togglePauseResume() }) {
+                            HStack(spacing: 6) {
+                                Image(systemName: state.isPaused ? "play.fill" : "pause.fill")
+                                Text(state.isPaused ? "Resume" : "Pause").fontWeight(.medium)
+                                if let shortcut = state.settings.pauseShortcutLabel {
+                                    Text(shortcut).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
+                        .buttonStyle(.bordered)
+                        Menu {
+                            Button("Restart recording…") { state.confirmTakeAction(.restart) }
+                            Button("Discard recording…", role: .destructive) { state.confirmTakeAction(.discard) }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .fixedSize()
+                        .accessibilityLabel("More recording options")
                     }
-                    .buttonStyle(.bordered)
                 }
             }
         }
@@ -280,11 +318,19 @@ struct MenuBarView: View {
 
     private var captureSection: some View {
         VStack(alignment: .leading, spacing: 9) {
-            if state.displays.count > 1 || state.selectedDisplay == nil {
+            if state.options.window == nil && (state.displays.count > 1 || state.selectedDisplay == nil) {
                 displayRow
             }
             areaRow
-            formatRow
+            if state.options.window == nil {
+                formatRow
+            } else {
+                Text(state.options.systemAudio
+                     ? "Only this window is visible. System audio includes all apps."
+                     : "Only this window is visible. Camera overlays are off.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if state.options.format.usesCamera {
                 devicePicker(
                     label: "Camera",
@@ -294,8 +340,13 @@ struct MenuBarView: View {
                     enabled: state.canSelectCamera
                 )
             }
-            if !state.captureInputIssues.contains(where: \.isCameraIssue) { cameraAvailabilityHelp }
+            if state.options.window == nil, !state.captureInputIssues.contains(where: \.isCameraIssue) {
+                cameraAvailabilityHelp
+            }
             audioMenu
+            if state.options.microphone.isOn && state.canSelectMicrophone {
+                microphoneRow
+            }
             if !state.captureInputIssues.contains(where: \.isMicrophoneIssue) { microphoneAvailabilityHelp }
         }
         .controlSize(.small)
@@ -328,7 +379,7 @@ struct MenuBarView: View {
                 .help("Choose a display to record in full. Changing displays clears the current region.")
             }
             if state.selectedDisplay == nil {
-                Text("Your display setup changed. Choose a display or select a new area.")
+                Text("Choose a display, window or region before recording.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -337,6 +388,8 @@ struct MenuBarView: View {
     }
 
     private var areaSummary: String {
+        if let window = state.options.window { return window.menuLabel }
+        guard state.selectedDisplay != nil else { return "Choose source…" }
         guard let r = state.options.captureRegion else { return "Full display" }
         let badge = state.options.captureAspect.badge
         return "\(Int(r.width)) × \(Int(r.height)) pt" + (badge.isEmpty ? "" : " · \(badge)")
@@ -344,15 +397,16 @@ struct MenuBarView: View {
 
     private var areaRow: some View {
         HStack(spacing: 6) {
-            Image(systemName: "crop")
+            Image(systemName: state.options.window == nil ? "crop" : "macwindow")
                 .foregroundStyle(.secondary)
                 .frame(width: 14)
-            Text("Area")
+            Text("Capture")
                 .font(.system(size: 12))
             Spacer()
             Menu {
                 Button("Full display") { state.clearRegion() }
-                    .disabled(state.options.captureRegion == nil)
+                    .disabled(state.options.captureRegion == nil && state.options.window == nil)
+                Button("Window…") { state.beginChoosingWindow() }
                 Divider()
                 Section("Select a region") {
                     ForEach(CaptureAspect.allCases, id: \.self) { aspect in
@@ -360,12 +414,12 @@ struct MenuBarView: View {
                     }
                 }
             } label: {
-                Text(areaSummary)
+                Text(areaSummary).lineLimit(1).truncationMode(.middle)
             }
             .frame(maxWidth: 206, alignment: .trailing)
             .accessibilityLabel("Recording area")
             .accessibilityValue(areaSummary)
-            .help("Record the full display or drag to select an area on any display.")
+            .help(state.options.window?.menuLabel ?? "Record a display, one window or a selected region.")
         }
     }
 
@@ -394,6 +448,43 @@ struct MenuBarView: View {
             .frame(maxWidth: 206, alignment: .trailing)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var microphoneRow: some View {
+        let meter = state.microphoneMeter
+        return HStack(spacing: 6) {
+            Image(systemName: meter.signal?.silent == true ? "mic.slash.fill" : "mic")
+                .foregroundStyle(meter.signal?.silent == true ? Color.orange : .secondary)
+                .frame(width: 14)
+            if let signal = meter.signal {
+                ProgressView(value: signal.level)
+                    .progressViewStyle(.linear)
+                    .tint(.green)
+                    .frame(maxWidth: 100)
+                    .accessibilityLabel("Microphone level")
+                if signal.silent {
+                    Text("No input · Check mute").foregroundStyle(.orange)
+                }
+            } else {
+                Text(meter.testing ? "Starting microphone…" : "Microphone level")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 2)
+            if !state.isBusy {
+                Button(meter.testing ? "Stop test" : "Test mic") {
+                    if meter.testing {
+                        meter.stop()
+                    } else {
+                        meter.test(state.options.microphone) {
+                            state.refreshOptionalInputAvailability()
+                            state.lastError = "Couldn’t start the microphone. Check access or choose another input."
+                        }
+                    }
+                }
+                .help("Check your microphone for 12 seconds without saving any audio.")
+            }
+        }
+        .font(.caption)
     }
 
     private var audioMenu: some View {
@@ -570,11 +661,7 @@ struct MenuBarView: View {
     private var teleprompterSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Image(systemName: "text.alignleft")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 14)
                 Text("Teleprompter")
-                    .font(.system(size: 12))
                 Spacer()
                 Toggle("Teleprompter", isOn: $state.teleprompterEnabled)
                     .labelsHidden()
@@ -604,8 +691,6 @@ struct MenuBarView: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
     }
 
     // MARK: - Recordings
@@ -642,22 +727,39 @@ struct MenuBarView: View {
             .help("Play")
             .buttonStyle(.borderless)
             VStack(alignment: .leading, spacing: 1) {
-                Text(url.deletingPathExtension().lastPathComponent)
+                // Make room for the sharing action without losing the date or time.
+                let name = url.deletingPathExtension().lastPathComponent
+                Text(name.replacingOccurrences(of: #"^Screencast (?=\d{4}-\d{2}-\d{2} at )"#,
+                                               with: "", options: .regularExpression))
+                    .help(name)
                     .font(.system(size: 11))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                HStack(spacing: 4) {
-                    Text(fileSizeString(url: url))
-                    Text("·")
-                    Text(relativeDate(modificationDate(url)))
+                Group {
+                    if let confirmation = state.copyConfirmation, confirmation.recording == url {
+                        HStack(spacing: 3) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .accessibilityHidden(true)
+                            Text("\(confirmation.message) to clipboard")
+                                .fontWeight(.medium)
+                        }
+                    } else if state.isUploading(url) {
+                        Text("Link will copy automatically")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("\(fileSizeString(url: url)) · \(relativeDate(modificationDate(url)))")
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .font(.system(size: 10))
-                .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
-            Spacer()
+            Spacer(minLength: 0)
             uploadControl(for: url)
+                .font(.system(size: 11, weight: .medium))
                 .buttonStyle(.borderless)
-                .frame(width: 20)
+                .fixedSize()
             Button { state.revealInFinder(url) } label: {
                 Image(systemName: "folder")
             }
@@ -680,9 +782,9 @@ struct MenuBarView: View {
         case .idle:
             if UploadConfig.isUploadConfigured {
                 Button { state.uploadRecording(url) } label: {
-                    Image(systemName: "icloud.and.arrow.up")
+                    Label("Upload", systemImage: "icloud.and.arrow.up")
                 }
-                .accessibilityLabel("Upload recording")
+                .accessibilityLabel("Upload recording and copy temporary link")
                 .help("Upload & copy a temporary link")
             } else {
                 Button { showingSharingUnavailable = true } label: {
@@ -693,26 +795,30 @@ struct MenuBarView: View {
                 .help("Cloud sharing isn't enabled in this version. Click for details.")
             }
         case .uploading(let progress):
-            ProgressView(value: progress)
-                .progressViewStyle(.circular)
-                .controlSize(.small)
-                .frame(width: 16, height: 16)
-                .accessibilityLabel("Uploading recording")
-                .help("Uploading \(Int(progress * 100))%")
+            HStack(spacing: 4) {
+                ProgressView(value: progress)
+                    .progressViewStyle(.circular)
+                    .controlSize(.small)
+                Text("\(Int(progress * 100))%")
+                    .monospacedDigit()
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Uploading recording")
+            .accessibilityValue("\(Int(progress * 100))%")
+            .help("The temporary link will be copied when the upload finishes.")
         case .done(let link, let at):
-            Button { state.copyLink(link) } label: {
-                Image(systemName: "checkmark.icloud")
-                    .foregroundStyle(.green)
+            Button { state.copyLink(link, for: url) } label: {
+                Label("Copy link", systemImage: "link")
             }
             .accessibilityLabel("Copy temporary link")
-            .help("Copy link · hidden here in \(rememberedLinkText(at))")
+            .help("Copy temporary link to clipboard · available here for \(rememberedLinkText(at))")
             .contextMenu {
-                Button("Copy Temporary Link") { state.copyLink(link) }
+                Button("Copy Temporary Link") { state.copyLink(link, for: url) }
                 Button("Copy Issue Note") { state.copyIssueNote(for: url, link: link, sharedAt: at) }
             }
         case .failed(let message):
             Button { state.uploadRecording(url) } label: {
-                Image(systemName: "exclamationmark.icloud")
+                Label("Retry", systemImage: "exclamationmark.icloud")
                     .foregroundStyle(.orange)
             }
             .accessibilityLabel("Retry sharing")
@@ -757,14 +863,6 @@ struct MenuBarView: View {
                 .help("Show other recording folders in Finder")
             }
             Spacer()
-            if let url = ProductLinks.privacyURL {
-                Link("Privacy", destination: url)
-                    .font(.system(size: 12))
-            }
-            if let url = ProductLinks.supportURL {
-                Link("Support", destination: url)
-                    .font(.system(size: 12))
-            }
             Button { state.quit() } label: {
                 Text("⌘Q")
                     .font(.system(size: 12))

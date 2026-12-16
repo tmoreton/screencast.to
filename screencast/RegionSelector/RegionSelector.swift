@@ -9,6 +9,7 @@ final class RegionSelector {
 
     private var windows: [NSWindow] = []
     private var completion: ((Selection?) -> Void)?
+    var isSelecting: Bool { completion != nil }
 
     /// Each screen gets its own local coordinate space. A drag belongs to the
     /// screen where it began, even if the pointer crosses into another screen.

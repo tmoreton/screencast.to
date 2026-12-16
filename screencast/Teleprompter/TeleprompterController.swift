@@ -29,7 +29,7 @@ final class TeleprompterController: RecordingControlsHost {
 
     private let headerHeight: CGFloat = 48
     private let textInset = NSSize(width: 28, height: 18)
-    private let minimumWindowSize = NSSize(width: 480, height: 160)
+    private let minimumWindowSize = NSSize(width: RecordingControlBar.contentSize.width + 230, height: 160)
 
     private(set) var isPreviewVisible = false
 
@@ -46,7 +46,7 @@ final class TeleprompterController: RecordingControlsHost {
         if isPreviewVisible {
             hide()
         } else {
-            present(on: screen, recording: false, onStop: nil, onPauseResume: nil, onCycleFormat: nil)
+            present(on: screen, recording: false)
         }
     }
 
@@ -56,9 +56,12 @@ final class TeleprompterController: RecordingControlsHost {
         on screen: NSScreen,
         onStop: @escaping () -> Void,
         onPauseResume: @escaping () -> Void,
-        onCycleFormat: @escaping () -> Void
+        onCycleFormat: @escaping () -> Void,
+        onRestart: @escaping () -> Void,
+        onDiscard: @escaping () -> Void
     ) {
-        present(on: screen, recording: true, onStop: onStop, onPauseResume: onPauseResume, onCycleFormat: onCycleFormat)
+        present(on: screen, recording: true, onStop: onStop, onPauseResume: onPauseResume,
+                onCycleFormat: onCycleFormat, onRestart: onRestart, onDiscard: onDiscard)
     }
 
     func hideControls() { hide() }
@@ -75,14 +78,18 @@ final class TeleprompterController: RecordingControlsHost {
         }
     }
     func setFormat(_ format: CaptureFormat) { recordingBar?.setFormat(format) }
+    func setFormatEnabled(_ enabled: Bool) { recordingBar?.setFormatEnabled(enabled) }
     func setZoomActive(_ active: Bool) { recordingBar?.setZoomActive(active) }
+    func setMicrophone(level: Double?, silent: Bool) { recordingBar?.setMicrophone(level: level, silent: silent) }
 
     private func present(
         on screen: NSScreen,
         recording: Bool,
-        onStop: (() -> Void)?,
-        onPauseResume: (() -> Void)?,
-        onCycleFormat: (() -> Void)?
+        onStop: (() -> Void)? = nil,
+        onPauseResume: (() -> Void)? = nil,
+        onCycleFormat: (() -> Void)? = nil,
+        onRestart: (() -> Void)? = nil,
+        onDiscard: (() -> Void)? = nil
     ) {
         if window == nil { buildWindow(on: screen) }
         guard let window else { return }
@@ -109,6 +116,8 @@ final class TeleprompterController: RecordingControlsHost {
         recordingBar?.onStop = onStop
         recordingBar?.onPauseResume = onPauseResume
         recordingBar?.onCycleFormat = onCycleFormat
+        recordingBar?.onRestart = onRestart
+        recordingBar?.onDiscard = onDiscard
         recordingBar?.end()
         window.orderFrontRegardless()
     }

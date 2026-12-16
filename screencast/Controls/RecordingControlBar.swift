@@ -1,33 +1,36 @@
 import AppKit
 import QuartzCore
 
-/// The recording controls (stop / pause / format / elapsed time / zoom badge /
-/// rec dot) as a reusable fixed-size view. Hosted by the standalone pill and,
-/// when the teleprompter is in use, embedded in the teleprompter's header so
-/// everything reads as one unit.
+/// Controls shared by the standalone pill and the teleprompter header.
 @MainActor
 protocol RecordingControlsHost: AnyObject {
     func showControls(on screen: NSScreen,
                       onStop: @escaping () -> Void,
                       onPauseResume: @escaping () -> Void,
-                      onCycleFormat: @escaping () -> Void)
+                      onCycleFormat: @escaping () -> Void,
+                      onRestart: @escaping () -> Void,
+                      onDiscard: @escaping () -> Void)
     func hideControls()
     func beginCountdown(seconds: Int)
     func updateCountdown(seconds: Int)
     func beginRecording()
     func setPaused(_ paused: Bool)
     func setFormat(_ format: CaptureFormat)
+    func setFormatEnabled(_ enabled: Bool)
     func setZoomActive(_ active: Bool)
+    func setMicrophone(level: Double?, silent: Bool)
 }
 
 @MainActor
 final class RecordingControlBar: NSView {
-    static let contentSize = NSSize(width: 250, height: 44)
+    static let contentSize = NSSize(width: 280, height: 44)
     static let windowLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
 
     var onStop: (() -> Void)?
     var onPauseResume: (() -> Void)?
     var onCycleFormat: (() -> Void)?
+    var onRestart: (() -> Void)?
+    var onDiscard: (() -> Void)?
 
     // Pause-aware elapsed timer. `accumulated` holds completed active spans;
     // `segmentStart` is non-nil only while actively recording.
@@ -36,13 +39,17 @@ final class RecordingControlBar: NSView {
     private var timer: Timer?
     private var isPaused = false
     private var isCountingDown = false
+    private var formatEnabled = true
+    private var currentFormat: CaptureFormat = .screenOnly
 
     private weak var timeLabel: NSTextField?
     private weak var stopButton: NSButton?
     private weak var pauseButton: NSButton?
     private weak var formatButton: NSButton?
+    private weak var moreButton: NSButton?
     private weak var recDot: NSView?
     private weak var zoomBadge: NSImageView?
+    private let microphone = ControlBarMicrophoneView(frame: NSRect(x: 226, y: 12, width: 22, height: 20))
 
     override init(frame frameRect: NSRect) {
         super.init(frame: NSRect(origin: frameRect.origin, size: Self.contentSize))
@@ -68,6 +75,7 @@ final class RecordingControlBar: NSView {
         stopButton?.setAccessibilityLabel("Cancel recording")
         pauseButton?.isEnabled = false
         formatButton?.isEnabled = false
+        moreButton?.isEnabled = false
         pauseButton?.image = NSImage(systemSymbolName: "timer", accessibilityDescription: "Countdown")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 14, weight: .bold))
         pauseButton?.toolTip = seconds > 0 ? "Recording starts after countdown" : "Preparing to record"
@@ -93,7 +101,8 @@ final class RecordingControlBar: NSView {
         stopButton?.toolTip = "Stop recording"
         stopButton?.setAccessibilityLabel("Stop recording")
         pauseButton?.isEnabled = true
-        formatButton?.isEnabled = true
+        formatButton?.isEnabled = formatEnabled
+        moreButton?.isEnabled = true
         timeLabel?.textColor = .labelColor
         zoomBadge?.isHidden = true
         applyPausedAppearance()
@@ -109,8 +118,11 @@ final class RecordingControlBar: NSView {
         isPaused = false
         isCountingDown = false
         stopButton?.toolTip = "Stop recording"
-        pauseButton?.isEnabled = true
-        formatButton?.isEnabled = true
+        pauseButton?.isEnabled = false
+        formatButton?.isEnabled = false
+        moreButton?.isEnabled = false
+        formatEnabled = true
+        microphone.isHidden = true
         timeLabel?.textColor = .labelColor
         timeLabel?.stringValue = "00:00"
         zoomBadge?.isHidden = true
@@ -126,10 +138,27 @@ final class RecordingControlBar: NSView {
     }
 
     func setFormat(_ format: CaptureFormat) {
+        currentFormat = format
         formatButton?.image = NSImage(systemSymbolName: format.symbol, accessibilityDescription: format.menuLabel)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
-        formatButton?.toolTip = "\(format.menuLabel) · Switch to \(format.next.menuLabel) (⌘⇧C)"
-        formatButton?.setAccessibilityLabel("\(format.menuLabel). Switch to \(format.next.menuLabel)")
+        let label = formatEnabled ? "\(format.menuLabel) · Switch to \(format.next.menuLabel)"
+                                  : "Format is fixed while recording a window"
+        formatButton?.toolTip = formatEnabled ? "\(label) (⌘⇧C)" : label
+        formatButton?.setAccessibilityLabel(label)
+    }
+
+    func setFormatEnabled(_ enabled: Bool) {
+        formatEnabled = enabled
+        formatButton?.isEnabled = enabled && (segmentStart != nil || isPaused)
+        setFormat(currentFormat)
+    }
+
+    func setMicrophone(level: Double?, silent: Bool) {
+        guard let level, !isPaused, segmentStart != nil else {
+            microphone.isHidden = true
+            return
+        }
+        microphone.show(level: level, silent: silent)
     }
 
     func setPaused(_ paused: Bool) {
@@ -137,6 +166,7 @@ final class RecordingControlBar: NSView {
         guard paused != isPaused else { return }
         isPaused = paused
         if paused {
+            microphone.isHidden = true
             if let segmentStart { accumulated += Date().timeIntervalSince(segmentStart) }
             segmentStart = nil
         } else {
@@ -151,6 +181,19 @@ final class RecordingControlBar: NSView {
     @objc private func stopTapped() { onStop?() }
     @objc private func pauseTapped() { onPauseResume?() }
     @objc private func formatTapped() { onCycleFormat?() }
+    @objc private func restartTapped() { onRestart?() }
+    @objc private func discardTapped() { onDiscard?() }
+
+    @objc private func moreTapped(_ sender: NSButton) {
+        let menu = NSMenu()
+        let restart = menu.addItem(withTitle: "Restart Recording…", action: #selector(restartTapped), keyEquivalent: "")
+        restart.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
+        restart.target = self
+        let discard = menu.addItem(withTitle: "Discard Recording…", action: #selector(discardTapped), keyEquivalent: "")
+        discard.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
+        discard.target = self
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: sender)
+    }
 
     // MARK: - Timer
 
@@ -225,14 +268,21 @@ final class RecordingControlBar: NSView {
         addSubview(format)
         self.formatButton = format
 
+        let more = roundButton(x: 100, action: #selector(moreTapped(_:)))
+        more.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "More recording actions")
+        more.toolTip = "Restart or discard recording"
+        more.setAccessibilityLabel(more.toolTip)
+        addSubview(more)
+        self.moreButton = more
+
         let label = NSTextField(labelWithString: "00:00")
         label.font = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .semibold)
         label.textColor = .labelColor
-        label.frame = NSRect(x: 104, y: (h - 18) / 2, width: 64, height: 18)
+        label.frame = NSRect(x: 134, y: (h - 18) / 2, width: 64, height: 18)
         addSubview(label)
         self.timeLabel = label
 
-        let zoom = NSImageView(frame: NSRect(x: 172, y: (h - 18) / 2, width: 22, height: 18))
+        let zoom = NSImageView(frame: NSRect(x: 198, y: (h - 18) / 2, width: 22, height: 18))
         zoom.image = NSImage(systemSymbolName: "plus.magnifyingglass", accessibilityDescription: "Zoomed in")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
         zoom.contentTintColor = .systemYellow
@@ -240,6 +290,9 @@ final class RecordingControlBar: NSView {
         zoom.toolTip = "Zoomed in (hold ⌘⇧Z)"
         addSubview(zoom)
         self.zoomBadge = zoom
+
+        microphone.isHidden = true
+        addSubview(microphone)
 
         let dot = NSView(frame: NSRect(x: Self.contentSize.width - 24, y: (h - 10) / 2, width: 10, height: 10))
         dot.wantsLayer = true
@@ -260,5 +313,41 @@ final class RecordingControlBar: NSView {
         b.target = self
         b.action = action
         return b
+    }
+}
+
+/// Four discrete steps avoid redrawing for tiny input fluctuations.
+private final class ControlBarMicrophoneView: NSImageView {
+    private var steps = -1
+    private var silent = false
+
+    func show(level: Double, silent: Bool) {
+        let count = Int((min(1, max(0, level)) * 4).rounded())
+        guard isHidden || count != steps || silent != self.silent else { return }
+        isHidden = false
+        if silent != self.silent || steps == -1 {
+            self.silent = silent
+            let label = silent ? "No microphone audio detected. Check your microphone." : "Microphone level"
+            toolTip = label
+            setAccessibilityLabel(label)
+            image = silent ? NSImage(systemSymbolName: "mic.slash.fill", accessibilityDescription: label) : nil
+            contentTintColor = .systemOrange
+        }
+        steps = count
+        setAccessibilityValue(silent ? nil : "\(count) of 4")
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if silent {
+            super.draw(dirtyRect)
+            return
+        }
+        for i in 0..<4 {
+            let height = CGFloat(5 + 4 * i)
+            let bar = NSRect(x: CGFloat(2 + i * 5), y: bounds.midY - height / 2, width: 3, height: height)
+            (i < steps ? NSColor.systemGreen : NSColor.tertiaryLabelColor).setFill()
+            NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
+        }
     }
 }

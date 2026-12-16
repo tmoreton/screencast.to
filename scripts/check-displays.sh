@@ -13,7 +13,7 @@ xcrun swiftc \
     -enable-upcoming-feature MemberImportVisibility \
     -target "$(uname -m)-apple-macosx15.0" \
     -parse-as-library \
-    screencast/Recording/{RecordingOptions,CaptureDisplay,RecordingLibrary,RecordingEngine}.swift \
+    screencast/Recording/{RecordingOptions,CaptureDisplay,CaptureWindow,MicrophoneMeter,RecordingLibrary,RecordingEngine}.swift \
     screencast/Zoom/Zoom.swift \
     screencast/RegionSelector/RegionSelector.swift \
     screencast/Controls/RecordingOverlayLayout.swift \

@@ -12,7 +12,6 @@
 <p align="center">
   <a href="https://screencast.to/api/download">Download for Mac</a> ·
   <a href="https://screencast.to">Website</a> ·
-  <a href="https://screencast.to/bundle/">Bundle preview</a> ·
   <a href="SECURITY.md">Security</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
@@ -25,7 +24,7 @@
 
 ## What it does
 
-- Records a full display or a selected region from the macOS menu bar.
+- Records a display, one window, or a selected region from the macOS menu bar.
 - Mixes optional camera, microphone, and system audio.
 - Supports pause/resume, live zoom, camera layouts, and a local teleprompter.
 - Automatically saves movies in **Movies/Screencast**, with a menu button to open the folder in Finder.
@@ -35,10 +34,30 @@
 Requires macOS 15 or later on Apple silicon or Intel.
 
 With multiple displays, use **Display** to choose one screen, or open
-**Area** and drag a region on any screen. Press **Esc** to keep your previous
+**Capture** and drag a region on any screen. Press **Esc** to keep your previous
 selection. A region stays on the screen where the drag began. Switching
-displays clears the region. Each movie records one display or one region.
-System audio includes sound from across the Mac.
+displays clears the region. **Capture → Window** follows one window as it
+moves and excludes the desktop and camera overlay. Minimizing, hiding, or
+closing the window stops the recording. System audio includes sound from
+across the Mac, even when recording one window.
+
+**Recording settings** includes a countdown (off, 3 or 5 seconds), a quality
+limit (Automatic, 720p, 1080p or 4K), click highlights, preview and shortcuts.
+Screencast remembers these choices and input settings. A previously selected
+microphone must still be connected and authorized. After relaunch, choose a
+new source if the previous recording used a window, region or secondary display.
+
+- **⌃⌥R** starts, cancels a countdown or stops. **⌃⌥P** pauses or resumes.
+  Both shortcuts can be changed or turned off.
+- Open **Recording settings → Teleprompter** to enter a script and preview
+  its position. Use **⌘⇧Space** to pause or resume scrolling while recording.
+- Select a microphone under **Audio** and use **Test mic** for a 12-second
+  level check. No audio is saved during the test. An orange microphone icon
+  warns after eight seconds without input during a recording.
+- Choose **Restart** or **Discard** from the recording controls’ **…** menu.
+  Both ask for confirmation before deleting the current take.
+- The optional saved-video preview lets you play the movie, reveal it in
+  Finder or upload and copy a temporary link when sharing is enabled.
 
 Recording stops if the selected screen disconnects, moves in the display
 arrangement, or changes size or scale. Screencast tries to save the movie
@@ -107,6 +126,12 @@ and output dimensions without screen recording permission:
 
 ```sh
 scripts/check-displays.sh
+```
+
+Run the settings checks to verify saved inputs, countdown values and shortcut conflicts.
+
+```sh
+scripts/check-settings.sh
 ```
 
 Check automatic saving, filename collisions, and recording discovery:
