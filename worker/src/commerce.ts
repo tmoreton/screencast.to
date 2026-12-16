@@ -8,6 +8,10 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const SESSION = /^cs_(?:test|live)_[A-Za-z0-9]{10,}$/;
 const COOKIE = "__Host-screencast-purchase";
 const COOKIE_AGE = 30 * 24 * 60 * 60;
+const WINDOWS_INSTALLER = {
+  sha256: "f7788971d4d6e73accfbf665c825891a42552245a70134d326500cbc0179e1c2",
+  size: 3_218_697,
+};
 
 interface ReleaseManifest {
   product: "screencast-mac";
@@ -22,6 +26,7 @@ interface ReleaseManifest {
 interface CommerceDependencies {
   stripeFactory?: (env: Env) => Stripe;
   logger?: Pick<Console, "error">;
+  windowsInstaller?: typeof WINDOWS_INSTALLER;
 }
 
 function privateResponse(body: BodyInit | null, init: ResponseInit = {}): Response {
@@ -161,14 +166,15 @@ function tokenMatches(request: Request, expected: string | undefined): boolean {
   return difference === 0;
 }
 
-function objectResponse(object: R2Object | R2ObjectBody, contentType: string, filename?: string): Response {
+function objectResponse(object: R2Object | R2ObjectBody, contentType: string, filename?: string,
+  body: BodyInit | null = "body" in object ? object.body : null): Response {
   const headers = new Headers({
     "Content-Type": contentType,
     "Content-Length": String(object.size),
     ETag: object.httpEtag,
   });
   if (filename) headers.set("Content-Disposition", `attachment; filename="${filename}"`);
-  return privateResponse("body" in object ? object.body : null, { status: 200, headers });
+  return privateResponse(body, { status: 200, headers });
 }
 
 const uploadPolicies = [
@@ -255,6 +261,33 @@ export async function handleCommerce(request: Request, env: Env,
       return objectResponse(object, "application/x-apple-diskimage", "Screencast.dmg");
     } catch (error) {
       report("Desktop download failed:", error);
+      return privateResponse(null, { status: 502 });
+    }
+  }
+  if (url.pathname === "/downloads/4.0.0/Screencast.exe") {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return privateResponse(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+    }
+    const { sha256, size } = dependencies.windowsInstaller ?? WINDOWS_INSTALLER;
+    const key = `releases/desktop/4.0.0/${sha256}/Screencast.exe`;
+    try {
+      // Wrangler uploads may lack SHA-256 metadata. Verify the exact bytes
+      // before serving this small installer or reporting availability via HEAD.
+      const object = await env.RELEASES.get(key);
+      const metadata = object?.customMetadata?.sha256;
+      const checksum = object?.checksums?.toJSON().sha256;
+      if (!object || object.key !== key || object.size !== size ||
+          (metadata !== undefined && metadata !== sha256) || (checksum !== undefined && checksum !== sha256)) {
+        return privateResponse(null, { status: 503 });
+      }
+      const bytes = await object.arrayBuffer();
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+      if (bytes.byteLength !== size || Array.from(digest, b => b.toString(16).padStart(2, "0")).join("") !== sha256) {
+        return privateResponse(null, { status: 503 });
+      }
+      return objectResponse(object, "application/octet-stream", "Screencast.exe", request.method === "HEAD" ? null : bytes);
+    } catch (error) {
+      report("Windows download failed:", error);
       return privateResponse(null, { status: 502 });
     }
   }

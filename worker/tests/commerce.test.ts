@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { commerceInternals, handleCommerce } from "../src/commerce";
 import { renderHome } from "../src/views/home";
@@ -9,7 +10,9 @@ const updateToken = "sparkle-update-token-that-is-at-least-thirty-two-characters
 const sha256 = "a".repeat(64);
 
 function fakeEnv() {
-  const objects = new Map<string, { bytes: Uint8Array; customMetadata?: Record<string, string> }>();
+  const objects = new Map<string, {
+    bytes: Uint8Array; customMetadata?: Record<string, string>; checksum?: string;
+  }>();
   const bucket = {
     async head(key: string) {
       const value = objects.get(key);
@@ -20,7 +23,9 @@ function fakeEnv() {
       if (!value) return null;
       return {
         key, size: value.bytes.byteLength, httpEtag: '"etag"', customMetadata: value.customMetadata,
+        checksums: { toJSON: () => ({ sha256: value.checksum }) },
         body: new Response(value.bytes).body,
+        async arrayBuffer() { return value.bytes.slice().buffer; },
         async json() { return JSON.parse(new TextDecoder().decode(value.bytes)); },
       };
     },
@@ -173,6 +178,79 @@ test("the 4.0 Mac installer rejects missing and mismatched objects, other names 
   const write = await handleCommerce(new Request(desktopPath, { method: "PUT" }), env);
   assert.equal(write?.status, 405);
   assert.equal(write?.headers.get("Allow"), "GET, HEAD");
+});
+
+const windowsPath = "https://screencast.to/downloads/4.0.0/Screencast.exe";
+const windowsHash = "f7788971d4d6e73accfbf665c825891a42552245a70134d326500cbc0179e1c2";
+const windowsKey = `releases/desktop/4.0.0/${windowsHash}/Screencast.exe`;
+
+test("Windows GET and HEAD verify the installer bytes even without upload metadata", async () => {
+  const { env, objects } = fakeEnv();
+  const bytes = new Uint8Array([0x4d, 0x5a, 1, 2, 3]);
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  const dependencies = { windowsInstaller: { size: bytes.byteLength, sha256: hash } };
+  const key = `releases/desktop/4.0.0/${hash}/Screencast.exe`;
+  for (const method of ["GET", "HEAD"]) {
+    const download = () => handleCommerce(new Request(windowsPath + "?file=sharing-auth/private", { method }),
+      env, dependencies);
+    objects.set(key, { bytes });
+    const response = (await download())!;
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("Content-Disposition"), 'attachment; filename="Screencast.exe"');
+    assert.equal(response.headers.get("Content-Type"), "application/octet-stream");
+    assert.equal(response.headers.get("Content-Length"), String(bytes.byteLength));
+    assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
+    assert.match(response.headers.get("Cache-Control")!, /no-store/);
+    if (method === "HEAD") assert.equal(response.body, null);
+    else assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
+
+    objects.set(key, { bytes, customMetadata: { sha256 } });
+    assert.equal((await download())?.status, 503);
+    objects.set(key, { bytes, checksum: sha256 });
+    assert.equal((await download())?.status, 503);
+    objects.set(key, { bytes: bytes.slice(1) });
+    assert.equal((await download())?.status, 503);
+    objects.set(key, { bytes: bytes.slice().reverse(), customMetadata: { sha256: hash }, checksum: hash });
+    assert.equal((await download())?.status, 503);
+  }
+});
+
+test("Windows rejects unavailable or corrupt releases even with matching production metadata", async () => {
+  const { env, objects } = fakeEnv();
+  const read = env.RELEASES.get.bind(env.RELEASES);
+  const calls: string[] = [];
+  const traced = { ...env, RELEASES: {
+    get(key: string) { calls.push(key); return read(key); },
+  } } as Env;
+  for (const method of ["GET", "HEAD"]) {
+    const download = () => handleCommerce(new Request(windowsPath, { method }), traced);
+    objects.clear();
+    assert.equal((await download())?.status, 503);
+    objects.set(windowsKey, {
+      bytes: new Uint8Array(3_218_697), customMetadata: { sha256: windowsHash }, checksum: windowsHash,
+    });
+    const response = (await download())!;
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.has("Content-Disposition"), false);
+    assert.equal(response.body, null);
+  }
+  assert.deepEqual(calls, Array(4).fill(windowsKey));
+});
+
+test("Windows rejects other paths and methods without accessing the release bucket", async () => {
+  const { env } = fakeEnv();
+  const unavailable = { ...env, RELEASES: {
+    get() { assert.fail("Unexpected bucket read"); },
+  } } as Env;
+  for (const path of ["Other.exe", "Screencast.EXE", "Screencast.exe/subpath", "../4.0.1/Screencast.exe",
+    "Screencast%2Eexe", "sharing-auth%2Fprivate"]) {
+    assert.equal(await handleCommerce(new Request(new URL(path, windowsPath)), unavailable), null);
+  }
+  for (const method of ["PUT", "POST", "DELETE"]) {
+    const response = (await handleCommerce(new Request(windowsPath, { method }), unavailable))!;
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.get("Allow"), "GET, HEAD");
+  }
 });
 
 test("free downloads follow the current release without a cookie, Stripe, or a version in the URL", async () => {

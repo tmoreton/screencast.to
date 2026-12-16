@@ -29,9 +29,12 @@ packages that directory as Cloudflare static assets.
 ## Production flow
 
 The homepage offers the notarized 4.0 Mac preview at
-`/downloads/4.0.0/Screencast.dmg`. The Worker reads the pinned disk image from
-`releases/desktop/4.0.0/<sha256>/Screencast.dmg` in the existing release bucket.
-Before publishing another preview, verify the stapled disk image, upload it
+`/downloads/4.0.0/Screencast.dmg` and the unsigned Windows 11 x64 preview at
+`/downloads/4.0.0/Screencast.exe`. The Windows preview records locally only. Keep
+the unsigned installer warning visible beside each Windows download link.
+The Worker reads each pinned installer from
+`releases/desktop/4.0.0/<sha256>/<filename>` in the existing release bucket.
+Before publishing another preview, verify the installer, upload it
 under a new version and hash, and update the exact path, size and digest in
 `worker/src/commerce.ts` and its tests. Compare the public download with the
 original after deployment. Preview builds require manual updates.

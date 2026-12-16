@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Try the free Screencast 4.0 preview for Mac. Record a window, an area or a display with your camera and microphone. Save locally or share a temporary link.">
+  <meta name="description" content="Try the free Screencast 4.0 preview for Mac and Windows. Record a window, an area or a display with your camera and microphone. Save videos on your computer.">
   <meta name="theme-color" content="#f5f0e6">
-  <title>Screencast 4.0 — Free screen recorder for Mac</title>
+  <title>Screencast 4.0 — Free screen recorder for Mac and Windows</title>
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Screencast.to">
-  <meta property="og:title" content="Screencast 4.0 — Free screen recorder for Mac">
-  <meta property="og:description" content="Record one window or a whole display. Save the movie on your Mac and share a temporary link when you choose.">
+  <meta property="og:title" content="Screencast 4.0 — Free screen recorder for Mac and Windows">
+  <meta property="og:description" content="Record one window or a whole display. Save the video on your Mac or Windows PC.">
   <meta property="og:url" content="https://screencast.to/">
-  <meta property="og:image" content="https://screencast.to/assets/website.png?v=4">
+  <meta property="og:image" content="https://screencast.to/assets/website.png?v=4-win1">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/svg+xml" href="/assets/screencast-mark.svg">
   <link rel="canonical" href="https://screencast.to/">
@@ -30,7 +30,7 @@
         <a href="#features">What you get</a>
         <a href="#privacy">Privacy</a>
         <a href="#faq">FAQ</a>
-        <a class="button button--small" href="/downloads/4.0.0/Screencast.dmg">Get 4.0 preview</a>
+        <a class="button button--small" href="#download">Get 4.0 preview</a>
       </div>
     </nav>
   </header>
@@ -40,15 +40,23 @@
       <div class="hero-copy">
         <div class="hero-kicker"><span class="record-pulse"></span> SCREENCAST 4.0 PREVIEW</div>
         <h1 id="hero-title">RECORD YOUR SCREEN.<span>KEEP THE FILE.</span></h1>
-        <p>Pick a window, an area or a whole display. Add your voice and camera, then save the video on your Mac.</p>
+        <p>Pick a window, an area or a whole display. Add your voice and camera, then save the video locally.</p>
         <div class="hero-actions">
-          <a class="button" href="/downloads/4.0.0/Screencast.dmg">
-            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
-            Download for Mac
-          </a>
-          <a class="text-link" href="#demo">Tour the recorder ↓</a>
+          <div>
+            <a class="button" href="/downloads/4.0.0/Screencast.dmg" aria-describedby="hero-mac">
+              <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+              Download for Mac
+            </a>
+            <p class="microcopy" id="hero-mac">macOS 15+ · Apple silicon and Intel<br>Notarized by Apple.</p>
+          </div>
+          <div>
+            <a class="button button--windows" href="/downloads/4.0.0/Screencast.exe" aria-describedby="hero-windows">
+              <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+              Download for Windows
+            </a>
+            <p class="microcopy" id="hero-windows">Windows 11 x64 · Local recording only<br><strong>Unsigned preview.</strong> Windows may show a warning or block installation.</p>
+          </div>
         </div>
-        <p class="microcopy">Free · macOS 15+ · Apple silicon and Intel</p>
       </div>
       <div class="recorder-stage">
         <img src="/assets/v4/recorder.png" alt="Screencast 4.0 with Studio Display selected, a camera bubble and both audio inputs enabled" width="440" height="404" fetchpriority="high">
@@ -56,13 +64,13 @@
     </section>
 
     <section class="promise-strip" aria-label="Product promises">
-      <div>FILES START ON YOUR MAC</div><div>NO ACCOUNT</div><div>NO SUBSCRIPTION</div><div>APPLE NOTARIZED</div>
+      <div>FREE TO USE</div><div>NO ACCOUNT</div><div>NO SUBSCRIPTION</div><div>FILES SAVED LOCALLY</div>
     </section>
 
     <section class="demo-section shell" id="demo" aria-labelledby="demo-title">
       <div class="section-heading">
         <p>RECORDER TOUR</p>
-        <h2 id="demo-title">FROM SETUP TO SHARING.</h2>
+        <h2 id="demo-title">FROM SETUP TO PLAYBACK.</h2>
       </div>
       <div class="screen-stage" role="radiogroup" aria-label="Explore the recorder">
         <input type="radio" id="tour-setup" name="tour" aria-describedby="setup-tip" checked>
@@ -91,13 +99,13 @@
             <div class="camera-bubble"><span>YOU</span></div>
             <img class="tour-controls" src="/assets/v4/controls.png" alt="" width="440" height="66" loading="lazy">
           </div>
-          <p id="record-tip">Watch the mic meter while you speak. Press <kbd>⌃⌥P</kbd> to pause or resume, or open <strong>•••</strong> to restart or discard the take.</p>
+          <p id="record-tip">Watch the mic meter while you speak. Pause or resume with <kbd>⌃⌥P</kbd> on Mac or <kbd>Ctrl+Alt+P</kbd> on Windows. Open <strong>•••</strong> to restart or discard the take.</p>
         </div>
         <div class="tour-step review-step">
           <div class="desktop-canvas" aria-hidden="true">
             <img class="tour-shot" src="/assets/v4/review.png" alt="" width="440" height="480" loading="lazy">
           </div>
-          <p id="review-tip">Click <strong>Stop</strong> to save. Play your movie from the preview or open <strong>Recordings</strong> to find it later. Choose <strong>Upload &amp; copy link</strong> to share it. When you see <strong>Link copied to clipboard</strong>, paste it with <kbd>⌘V</kbd>.</p>
+          <p id="review-tip">Click <strong>Stop</strong> to save. Play your video in the preview or open <strong>Recordings</strong> to find it later. On Mac, choose <strong>Upload &amp; copy link</strong> to share it. When you see <strong>Link copied to clipboard</strong>, paste it with <kbd>⌘V</kbd>.</p>
         </div>
       </div>
     </section>
@@ -110,47 +118,53 @@
       <div class="feature-grid">
         <article><span>01</span><h3>PICK A WINDOW</h3><p>Follow a single window as you move it between displays. You can also choose an entire screen or draw a region on any connected display.</p></article>
         <article><span>02</span><h3>CHECK YOUR AUDIO</h3><p>Test your microphone before you start. Watch the live meter for a silent input. Turn system audio on or off separately.</p></article>
-        <article><span>03</span><h3>ADD YOUR CAMERA</h3><p>For a display or region, put your camera in a bubble or use Presenter to remove your background. Read a scrolling script that stays out of the movie.</p></article>
-        <article><span>04</span><h3>HIGHLIGHT CLICKS</h3><p>Show a ring around each click. Hold <kbd>⌘⇧Z</kbd> to zoom in on a small detail, then release to return to the full view.</p></article>
+        <article><span>03</span><h3>ADD YOUR CAMERA</h3><p>Add a camera bubble to a display or area recording. Read a scrolling script that stays out of the video. On Mac, Presenter can also remove your background.</p></article>
+        <article><span>04</span><h3>HIGHLIGHT CLICKS</h3><p>Show a ring around each click. Hold <kbd>⌘⇧Z</kbd> on Mac or <kbd>Ctrl+Shift+Z</kbd> on Windows to zoom in, then release to return to the full view.</p></article>
         <article><span>05</span><h3>SAVE YOUR SETUP</h3><p>Choose automatic quality, 720p, 1080p, or 4K. Set a three- or five-second countdown, or skip it. The app remembers these choices and your shortcuts.</p></article>
-        <article class="feature-grid__accent"><span>06</span><h3>SHARE A LINK</h3><p>Keep the movie in Finder or upload a copy for free. Screencast.to puts a temporary link on your clipboard, ready to paste into a message.</p></article>
+        <article class="feature-grid__accent"><span>06</span><h3>FIND YOUR VIDEOS</h3><p>Open Recordings to replay a video or show the file in its folder. On Mac, you can also upload a copy and get a temporary link to share.</p></article>
       </div>
     </section>
 
     <section class="privacy shell" id="privacy" aria-labelledby="privacy-title">
-      <div class="privacy-copy"><p class="section-kicker">LOCAL RECORDING</p><h2 id="privacy-title">YOUR RECORDING STARTS PRIVATE.</h2><p>Screen, camera, microphone, system audio, playback, and file management run on your Mac. Nothing is uploaded just because you pressed Record.</p><a class="text-link" href="/policies/#privacy">Read the privacy details →</a></div>
-      <ol class="privacy-flow"><li><b>1</b><span>You record</span><small>ON YOUR MAC</small></li><li><b>2</b><span>Your movie is saved</span><small>ON YOUR MAC</small></li><li><b>3</b><span>You choose whether to share</span><small>OPTIONAL UPLOAD</small></li></ol>
+      <div class="privacy-copy"><p class="section-kicker">LOCAL RECORDING</p><h2 id="privacy-title">YOUR RECORDING STARTS PRIVATE.</h2><p>Recording and playback happen on your computer. The Windows preview saves files locally only. The Mac app uploads a copy only when you choose to share.</p><a class="text-link" href="/policies/#privacy">Read the privacy details →</a></div>
+      <ol class="privacy-flow"><li><b>1</b><span>Choose your inputs</span><small>CAMERA &amp; AUDIO</small></li><li><b>2</b><span>Record your screen</span><small>ON YOUR COMPUTER</small></li><li><b>3</b><span>Keep the video file</span><small>MOV OR MP4</small></li></ol>
     </section>
 
     <section class="download-section shell" id="download" aria-labelledby="download-title">
-      <div>
+      <div class="section-heading">
         <p class="section-kicker">SCREENCAST 4.0 PREVIEW</p>
         <h2 id="download-title">START RECORDING.</h2>
-        <p>For Apple silicon and Intel Macs running macOS 15 or later. Signed with Developer ID and notarized by Apple.</p>
-        <a class="button" href="/downloads/4.0.0/Screencast.dmg">Download 4.0 for Mac ↓</a>
-        <a class="stable-link" href="/api/download">Download stable version 3.5</a>
       </div>
-      <ol class="install-steps">
-        <li>Open <strong>Screencast.dmg</strong>.</li>
-        <li>Drag <strong>Screencast</strong> into Applications. Keeping version 3.5? Quit it first and put 4.0 in a separate folder.</li>
-        <li>Open the new app, follow the permission prompts and click <strong>Continue</strong>. <a href="/support">Get setup help</a>.</li>
-      </ol>
+      <div class="download-options">
+        <div>
+          <a class="button" href="/downloads/4.0.0/Screencast.dmg" aria-describedby="download-mac">Download 4.0 for Mac ↓</a>
+          <p id="download-mac">For Apple silicon and Intel Macs running macOS 15 or later. Signed with Developer ID and notarized by Apple.</p>
+          <p>Open <strong>Screencast.dmg</strong> and drag <strong>Screencast</strong> into Applications. Keeping version 3.5? Quit it first and put 4.0 in a separate folder.</p>
+          <a class="text-link" href="/api/download">Download stable version 3.5 for Mac</a>
+        </div>
+        <div>
+          <a class="button button--windows" href="/downloads/4.0.0/Screencast.exe" aria-describedby="download-windows">Download 4.0 for Windows ↓</a>
+          <p id="download-windows">For Windows 11 x64. <strong>Unsigned preview.</strong> Windows may show a warning or block installation.</p>
+          <p>Open <strong>Screencast.exe</strong> to install. This preview saves MP4 files in <strong>Videos → Screencast</strong>. It doesn’t include cloud sharing.</p>
+          <a class="text-link" href="/support#windows">Get help with Windows setup</a>
+        </div>
+      </div>
     </section>
 
     <section class="faq shell" id="faq" aria-labelledby="faq-title">
       <div class="section-heading"><h2 id="faq-title">FREQUENTLY ASKED QUESTIONS.</h2></div>
-      <details><summary>Is Screencast.to free?</summary><p>Yes. Download the Mac app and record as often as you like. You don’t need an account or a subscription.</p></details>
-      <details><summary>Where are my recordings?</summary><p>Screencast.to saves your movies in the Screencast folder inside Movies on your Mac. Open <strong>Recordings</strong> in the app to play a video or show it in Finder.</p></details>
+      <details><summary>Is Screencast.to free?</summary><p>Yes. Record as often as you like on Mac or Windows. You don’t need an account or a subscription.</p></details>
+      <details><summary>Where are my recordings?</summary><p>Open <strong>Recordings</strong> in the app to play a video or show it in its folder. Mac saves MOV files in <strong>Movies → Screencast</strong>. Windows saves MP4 files in <strong>Videos → Screencast</strong>.</p></details>
       <details><summary>What does window recording include?</summary><p>Choose <strong>Window</strong> to record one window without the desktop, other windows, or your camera overlay. Hiding, minimizing, or closing that window stops the recording. System audio includes all apps, so turn off <strong>System audio</strong> if you only want your voice.</p></details>
-      <details><summary>Can I change the recording shortcuts?</summary><p>Yes. Open <strong>Recording settings</strong> to change or disable the defaults. Control + Option + R starts or stops recording and cancels a countdown. Control + Option + P pauses or resumes a take.</p></details>
+      <details><summary>Can I change the recording shortcuts?</summary><p>Yes. Open <strong>Recording settings</strong> to change or disable the defaults. Use Control + Option on Mac or Ctrl + Alt on Windows. Add R to start or stop recording or cancel a countdown. Add P to pause or resume a take.</p></details>
       <details><summary>How do updates work?</summary><p>The 4.0 preview requires manual updates. Come back to <a href="#download">this page</a> to download a newer build. Version 3.5 keeps its own signed update feed. Mac App Store copies update through Apple.</p></details>
-      <details><summary>How do I share a recording?</summary><p>Choose <strong>Upload &amp; Copy Link</strong> in the saved recording preview, or click the cloud icon in <strong>Recordings</strong>. The app uploads your video for free and copies a temporary link to your clipboard. Paste it with Command + V.</p><p>Anyone with the link can watch. Uploaded videos are normally deleted within 24–48 hours. Your original stays on your Mac. <a href="/support#sharing">Get help with older versions</a>.</p></details>
-      <details><summary>Can I keep version 3.5?</summary><p>Yes. Install 4.0 in a different folder and run one version at a time. Each has its own settings and permissions. Both use the same recordings folder, so moving a movie to Trash removes it from both libraries.</p></details>
+      <details><summary>How do I share a recording?</summary><p>On Windows, send the saved MP4 using your preferred file sharing app. The Windows preview only records locally.</p><p>On Mac, choose <strong>Upload &amp; Copy Link</strong> in the saved recording preview, or click the cloud icon in <strong>Recordings</strong>. The app uploads your video for free and copies a temporary link to your clipboard. Paste it with Command + V.</p><p>Anyone with the link can watch. Uploaded videos are normally deleted within 24–48 hours. Your original stays on your Mac. <a href="/support#sharing">Get help with older versions</a>.</p></details>
+      <details><summary>Can I keep version 3.5 on my Mac?</summary><p>Yes. Install 4.0 in a different folder and run one version at a time. Each has its own settings and permissions. Both use the same recordings folder, so moving a movie to Trash removes it from both libraries.</p></details>
     </section>
   </main>
 
   <footer>
-    <div class="shell footer-grid"><div><a class="brand" href="#top"><img src="/assets/screencast-mark.svg" alt="" width="32" height="32"><span>SCREENCAST.TO</span></a><p>Free screen recording for macOS.</p></div><div><a href="/policies/">Policies</a><a href="/policies/#privacy">Privacy</a><a href="/support">Support</a><a href="https://github.com/tmoreton/screencast.to" rel="noreferrer">3.x source</a></div></div>
+    <div class="shell footer-grid"><div><a class="brand" href="#top"><img src="/assets/screencast-mark.svg" alt="" width="32" height="32"><span>SCREENCAST.TO</span></a><p>Free screen recording for Mac and Windows.</p></div><div><a href="/policies/">Policies</a><a href="/policies/#privacy">Privacy</a><a href="/support">Support</a><a href="https://github.com/tmoreton/screencast.to" rel="noreferrer">3.x source</a></div></div>
   </footer>
 </body>
 </html>

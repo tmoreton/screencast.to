@@ -4,9 +4,8 @@ import test from 'node:test';
 
 import { purchasePresentation } from '../confirmation.js';
 
-test('the homepage offers the current free installer directly without checkout or scripts', async () => {
+test('the homepage offers both preview installers directly without checkout or scripts', async () => {
   const index = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  const download = /<a [^>]*href="\/downloads\/4\.0\.0\/Screencast\.dmg"/;
   assert.match(index, /Screencast 4\.0 preview/i);
   assert.match(index, /href="\/api\/download">Download stable version 3\.5/);
   assert.match(index, /preview requires manual updates/);
@@ -17,12 +16,32 @@ test('the homepage offers the current free installer directly without checkout o
     const png = await readFile(new URL('../' + src, import.meta.url));
     assert.equal(png.readUInt32BE(16), 880);
   }
-  assert.match(index.match(/<nav\b.*?<\/nav>/s)?.[0] ?? '', download);
-  assert.match(index.match(/<section class="hero .*?<\/section>/s)?.[0] ?? '', download);
-  assert.match(index.match(/<section [^>]*id="download".*?<\/section>/s)?.[0] ?? '', download);
-  assert.match(index, /free screen recorder for mac/i);
+  assert.match(index.match(/<nav\b.*?<\/nav>/s)?.[0] ?? '', /href="#download">Get 4\.0 preview/);
+  for (const section of [/<section class="hero .*?<\/section>/s, /<section [^>]*id="download".*?<\/section>/s]) {
+    const content = index.match(section)?.[0] ?? '';
+    assert.match(content, /href="\/downloads\/4\.0\.0\/Screencast\.dmg"/);
+    assert.match(content, /href="\/downloads\/4\.0\.0\/Screencast\.exe"/);
+    assert.match(content, /Windows 11 x64/);
+    assert.match(content, /local recording only|doesn’t include cloud sharing/i);
+  }
+  assert.match(index, /free screen recorder for mac and windows/i);
   assert.doesNotMatch(index, /checkout|data-price|#buy|\$29|stripe|one payment|github\.com\/[^" ]+\/releases/i);
   assert.doesNotMatch(index, /\bbundle\b|yaprflow/i);
+});
+
+test('every Windows installer link describes the unsigned build and possible installation block', async () => {
+  for (const name of ['index.html', 'support.html', 'policies/index.html']) {
+    const html = await readFile(new URL('../' + name, import.meta.url), 'utf8');
+    const links = [...html.matchAll(/<a [^>]*href="\/downloads\/4\.0\.0\/Screencast\.exe"[^>]*>/g)];
+    assert.equal(links.length, name === 'index.html' ? 2 : 1, name);
+    for (const [link] of links) {
+      const id = link.match(/aria-describedby="([^"]+)"/)?.[1];
+      assert.ok(id, name);
+      const warning = html.split('id="' + id + '">')[1]?.split('</p>')[0];
+      assert.match(warning, /unsigned.{0,60}Windows may show a warning or block installation/i, name);
+    }
+    assert.match(html, /MP4 files in (?:<strong>)?Videos → Screencast/, name);
+  }
 });
 
 test('the tour and support page show where to find the teleprompter and share a recording', async () => {
