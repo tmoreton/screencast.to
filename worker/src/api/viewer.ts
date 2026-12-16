@@ -9,7 +9,7 @@ import { renderViewer } from "../views/viewer";
  */
 export function handleViewer(url: URL, env: Env): Response {
   const filename = url.pathname.slice("/v/".length);
-  if (!/^[a-zA-Z0-9]{6,16}\.[a-zA-Z0-9]+$/.test(filename)) {
+  if (!/^[a-zA-Z0-9]{6,16}\.(mov|mp4)$/i.test(filename)) {
     return new Response("Not found", { status: 404, headers: CORS });
   }
   const videoUrl = `https://${normalizeHost(env.R2_PUB_HOST)}/recordings/${filename}`;

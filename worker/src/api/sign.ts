@@ -45,15 +45,16 @@ export async function handleSign(request: Request, env: Env): Promise<Response> 
     return new Response("Recording too large", { status: 413, headers: CORS });
   }
 
-  if (body.ext !== undefined &&
-      (typeof body.ext !== "string" || body.ext.toLowerCase() !== "mov")) {
+  // Early Mac clients omit the extension. Only infer QuickTime in that case.
+  const { ext: requested = "mov" } = body;
+  const ext = typeof requested === "string" ? requested.toLowerCase() : "";
+  if (ext !== "mov" && ext !== "mp4") {
     return new Response("Unsupported recording type", { status: 400, headers: CORS });
   }
-  const ext = "mov";
   const id = generateShortId();
   const key = `recordings/${id}.${ext}`;
   const contentLength = String(sizeBytes);
-  const contentType = "video/quicktime";
+  const contentType = ext === "mp4" ? "video/mp4" : "video/quicktime";
   const cacheControl = "no-store";
 
   const r2 = new AwsClient({

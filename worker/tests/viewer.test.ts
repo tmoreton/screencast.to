@@ -23,3 +23,22 @@ test("viewer suppresses referrers for capability URLs", async () => {
     assert.doesNotThrow(() => new Function(script[1]));
   }
 });
+
+test("the viewer embeds only supported recording formats on the configured media host", async () => {
+  const env = { R2_PUB_HOST: "https://media.example.test/" } as Env;
+  for (const ext of ["mov", "mp4"]) {
+    const filename = `Abc1234567.${ext}`;
+    const response = handleViewer(new URL(`https://share.example.test/v/${filename}?src=other.mp4`), env);
+    assert.equal(response.status, 200);
+    const mediaUrl = `https://media.example.test/recordings/${filename}`;
+    const html = await response.text();
+    assert.ok(html.includes(`<video id="player" src="${mediaUrl}" controls`));
+    assert.ok(html.includes(`href="${mediaUrl}" download`));
+    assert.equal(response.headers.get("Referrer-Policy"), "no-referrer");
+  }
+  for (const filename of ["Abc123.html", "Abc123.mp4.js", "Abc123.webm", "Abc123.", "Abc12.mp4",
+    "12345678901234567.mp4", "Abc123%2Fother.mp4", "Abc123.mp4/subpath", "Abc123%2Emp4"]) {
+    const response = handleViewer(new URL(`https://share.example.test/v/${filename}`), env);
+    assert.equal(response.status, 404, filename);
+  }
+});
