@@ -8,10 +8,10 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const SESSION = /^cs_(?:test|live)_[A-Za-z0-9]{10,}$/;
 const COOKIE = "__Host-screencast-purchase";
 const COOKIE_AGE = 30 * 24 * 60 * 60;
-const WINDOWS_INSTALLER = {
-  sha256: "f7788971d4d6e73accfbf665c825891a42552245a70134d326500cbc0179e1c2",
-  size: 3_218_697,
-};
+const WINDOWS_INSTALLERS = [
+  { version: "4.0.1", sha256: "7985a78b324280c67fd6c5ba32bbfc141e8783fe51e356e3dc65313805c5fdf9", size: 3_218_255 },
+  { version: "4.0.0", sha256: "f7788971d4d6e73accfbf665c825891a42552245a70134d326500cbc0179e1c2", size: 3_218_697 },
+];
 
 interface ReleaseManifest {
   product: "screencast-mac";
@@ -26,7 +26,7 @@ interface ReleaseManifest {
 interface CommerceDependencies {
   stripeFactory?: (env: Env) => Stripe;
   logger?: Pick<Console, "error">;
-  windowsInstaller?: typeof WINDOWS_INSTALLER;
+  windowsInstaller?: { sha256: string; size: number };
 }
 
 function privateResponse(body: BodyInit | null, init: ResponseInit = {}): Response {
@@ -264,12 +264,13 @@ export async function handleCommerce(request: Request, env: Env,
       return privateResponse(null, { status: 502 });
     }
   }
-  if (url.pathname === "/downloads/4.0.0/Screencast.exe") {
+  const windows = WINDOWS_INSTALLERS.find(item => url.pathname === `/downloads/${item.version}/Screencast.exe`);
+  if (windows) {
     if (request.method !== "GET" && request.method !== "HEAD") {
       return privateResponse(null, { status: 405, headers: { Allow: "GET, HEAD" } });
     }
-    const { sha256, size } = dependencies.windowsInstaller ?? WINDOWS_INSTALLER;
-    const key = `releases/desktop/4.0.0/${sha256}/Screencast.exe`;
+    const { sha256, size } = dependencies.windowsInstaller ?? windows;
+    const key = `releases/desktop/${windows.version}/${sha256}/Screencast.exe`;
     try {
       // Wrangler uploads may lack SHA-256 metadata. Verify the exact bytes
       // before serving this small installer or reporting availability via HEAD.

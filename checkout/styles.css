@@ -67,10 +67,10 @@ button { font: inherit; }
 .hero-copy > p { max-width: 530px; margin: 24px 0 30px; font-size: clamp(19px, 1.7vw, 24px); line-height: 1.38; letter-spacing: -.02em; }
 .hero-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; max-width: 568px; }
 .hero-actions .button { width: 100%; padding-inline: 12px; }
-.hero-actions .microcopy { margin: 16px 0 0; line-height: 1.4; text-wrap: balance; }
-.hero-actions strong { color: var(--ink); }
-.recorder-stage { display: grid; place-items: center; padding: clamp(20px, 3.2vw, 46px); margin-right: 8px; background: radial-gradient(#536ec655 1px, transparent 1px) 0 0 / 14px 14px, var(--blue-soft); border: 3px solid var(--ink); border-radius: 22px; box-shadow: var(--shadow); }
-.recorder-stage img, .tour-shot, .tour-controls { display: block; width: min(100%, 440px); height: auto; filter: drop-shadow(0 14px 22px #0d163239); }
+.hero-actions .microcopy { margin: 16px 0 0; line-height: 1.4; text-align: center; }
+.recorder-stage { width: min(100% - 8px, 500px); justify-self: center; }
+.recorder-stage img { display: block; width: 100%; height: auto; border: 3px solid var(--ink); border-radius: 4.5% / 5%; background: white; box-shadow: var(--shadow); }
+.tour-shot, .tour-controls { display: block; width: min(100%, 440px); height: auto; filter: drop-shadow(0 14px 22px #0d163239); }
 
 .promise-strip { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 2px solid var(--ink); background: var(--ink); color: var(--white); }
 .promise-strip div { padding: 16px 20px; border-right: 1px solid rgba(255,255,255,.3); text-align: center; font: 800 12px/1.2 var(--mono); letter-spacing: .08em; }
@@ -78,8 +78,8 @@ button { font: inherit; }
 .demo-section, .features, .privacy, .download-section, .faq { scroll-margin-top: 74px; padding-block: 72px; }
 .section-heading { max-width: 980px; margin-bottom: 42px; }
 .section-heading h2, .privacy h2, .download-section h2, .faq h2 { margin: 10px 0 0; font-family: var(--display); font-size: clamp(46px, 6.8vw, 90px); line-height: .96; letter-spacing: -.01em; text-transform: uppercase; }
-.section-heading--split { display: grid; grid-template-columns: .36fr 1fr; max-width: none; gap: 38px; align-items: start; }
-.section-heading--split h2 { margin: 0; }
+.features .section-heading { max-width: none; }
+.features h2 { text-wrap: balance; }
 
 /* Native radio buttons make the tour navigable with arrow keys, without scripts. */
 .screen-stage { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: hidden; border: 3px solid var(--ink); border-radius: 18px; background: var(--white); box-shadow: var(--shadow); }
@@ -181,9 +181,7 @@ footer { border-top: 2px solid var(--ink); background: var(--ink); color: var(--
 @media (max-width: 900px) {
   .nav-links > a:not(.button) { display: none; }
   .hero, .privacy { grid-template-columns: 1fr; }
-  .recorder-stage { width: min(100% - 8px, 540px); justify-self: center; }
   .hero h1 { font-size: clamp(60px, 12.5vw, 100px); }
-  .section-heading--split { grid-template-columns: 1fr; }
   .feature-grid { grid-template-columns: repeat(2, 1fr); }
   .document-grid { grid-template-columns: 1fr; }
   .contents { position: static; }

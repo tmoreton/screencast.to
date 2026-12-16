@@ -180,16 +180,16 @@ test("the 4.0 Mac installer rejects missing and mismatched objects, other names 
   assert.equal(write?.headers.get("Allow"), "GET, HEAD");
 });
 
-const windowsPath = "https://screencast.to/downloads/4.0.0/Screencast.exe";
-const windowsHash = "f7788971d4d6e73accfbf665c825891a42552245a70134d326500cbc0179e1c2";
-const windowsKey = `releases/desktop/4.0.0/${windowsHash}/Screencast.exe`;
+const windowsPath = "https://screencast.to/downloads/4.0.1/Screencast.exe";
+const windowsHash = "7985a78b324280c67fd6c5ba32bbfc141e8783fe51e356e3dc65313805c5fdf9";
+const windowsKey = `releases/desktop/4.0.1/${windowsHash}/Screencast.exe`;
 
 test("Windows GET and HEAD verify the installer bytes even without upload metadata", async () => {
   const { env, objects } = fakeEnv();
   const bytes = new Uint8Array([0x4d, 0x5a, 1, 2, 3]);
   const hash = createHash("sha256").update(bytes).digest("hex");
   const dependencies = { windowsInstaller: { size: bytes.byteLength, sha256: hash } };
-  const key = `releases/desktop/4.0.0/${hash}/Screencast.exe`;
+  const key = `releases/desktop/4.0.1/${hash}/Screencast.exe`;
   for (const method of ["GET", "HEAD"]) {
     const download = () => handleCommerce(new Request(windowsPath + "?file=sharing-auth/private", { method }),
       env, dependencies);
@@ -227,7 +227,7 @@ test("Windows rejects unavailable or corrupt releases even with matching product
     objects.clear();
     assert.equal((await download())?.status, 503);
     objects.set(windowsKey, {
-      bytes: new Uint8Array(3_218_697), customMetadata: { sha256: windowsHash }, checksum: windowsHash,
+      bytes: new Uint8Array(3_218_255), customMetadata: { sha256: windowsHash }, checksum: windowsHash,
     });
     const response = (await download())!;
     assert.equal(response.status, 503);
@@ -237,12 +237,24 @@ test("Windows rejects unavailable or corrupt releases even with matching product
   assert.deepEqual(calls, Array(4).fill(windowsKey));
 });
 
+test("the original Windows preview link stays pinned to the 4.0.0 installer", async () => {
+  const { env } = fakeEnv();
+  const legacy = "releases/desktop/4.0.0/f7788971d4d6e73accfbf665c825891a42552245a70134d326500cbc0179e1c2/Screencast.exe";
+  const requested: string[] = [];
+  const traced = { ...env, RELEASES: {
+    async get(key: string) { requested.push(key); return null; },
+  } } as Env;
+  const response = await handleCommerce(new Request(windowsPath.replace("4.0.1", "4.0.0")), traced);
+  assert.equal(response?.status, 503);
+  assert.deepEqual(requested, [legacy]);
+});
+
 test("Windows rejects other paths and methods without accessing the release bucket", async () => {
   const { env } = fakeEnv();
   const unavailable = { ...env, RELEASES: {
     get() { assert.fail("Unexpected bucket read"); },
   } } as Env;
-  for (const path of ["Other.exe", "Screencast.EXE", "Screencast.exe/subpath", "../4.0.1/Screencast.exe",
+  for (const path of ["Other.exe", "Screencast.EXE", "Screencast.exe/subpath", "../4.0.2/Screencast.exe",
     "Screencast%2Eexe", "sharing-auth%2Fprivate"]) {
     assert.equal(await handleCommerce(new Request(new URL(path, windowsPath)), unavailable), null);
   }

@@ -20,27 +20,25 @@ test('the homepage offers both preview installers directly without checkout or s
   for (const section of [/<section class="hero .*?<\/section>/s, /<section [^>]*id="download".*?<\/section>/s]) {
     const content = index.match(section)?.[0] ?? '';
     assert.match(content, /href="\/downloads\/4\.0\.0\/Screencast\.dmg"/);
-    assert.match(content, /href="\/downloads\/4\.0\.0\/Screencast\.exe"/);
+    assert.match(content, /href="\/downloads\/4\.0\.1\/Screencast\.exe"/);
     assert.match(content, /Windows 11 x64/);
-    assert.match(content, /local recording only|doesn’t include cloud sharing/i);
+    assert.doesNotMatch(content, /unsigned|notarized|block installation|local recording only/i);
   }
   assert.match(index, /free screen recorder for mac and windows/i);
   assert.doesNotMatch(index, /checkout|data-price|#buy|\$29|stripe|one payment|github\.com\/[^" ]+\/releases/i);
   assert.doesNotMatch(index, /\bbundle\b|yaprflow/i);
 });
 
-test('every Windows installer link describes the unsigned build and possible installation block', async () => {
+test('the Windows installer supports sharing and the hero lists only system requirements', async () => {
+  const index = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(index, /id="hero-mac">macOS 15\+ · Apple silicon and Intel<\/p>/);
+  assert.match(index, /id="hero-windows">Windows 11 x64<\/p>/);
   for (const name of ['index.html', 'support.html', 'policies/index.html']) {
     const html = await readFile(new URL('../' + name, import.meta.url), 'utf8');
-    const links = [...html.matchAll(/<a [^>]*href="\/downloads\/4\.0\.0\/Screencast\.exe"[^>]*>/g)];
-    assert.equal(links.length, name === 'index.html' ? 2 : 1, name);
-    for (const [link] of links) {
-      const id = link.match(/aria-describedby="([^"]+)"/)?.[1];
-      assert.ok(id, name);
-      const warning = html.split('id="' + id + '">')[1]?.split('</p>')[0];
-      assert.match(warning, /unsigned.{0,60}Windows may show a warning or block installation/i, name);
-    }
+    assert.equal(html.split('href="/downloads/4.0.1/Screencast.exe"').length - 1, name === 'index.html' ? 2 : 1, name);
+    assert.doesNotMatch(html, /local recording only|locally only|only records locally|only saves local|doesn’t include cloud sharing/i, name);
     assert.match(html, /MP4 files in (?:<strong>)?Videos → Screencast/, name);
+    assert.match(html, /Upload &amp; copy link/i, name);
   }
 });
 

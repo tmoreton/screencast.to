@@ -30,10 +30,10 @@ packages that directory as Cloudflare static assets.
 
 The homepage offers the notarized 4.0 Mac preview at
 `/downloads/4.0.0/Screencast.dmg` and the unsigned Windows 11 x64 preview at
-`/downloads/4.0.0/Screencast.exe`. The Windows preview records locally only. Keep
-the unsigned installer warning visible beside each Windows download link.
+`/downloads/4.0.1/Screencast.exe`. Windows 4.0.1 adds MP4 sharing. Both apps save
+locally and upload only when the user explicitly chooses to share.
 The Worker reads each pinned installer from
-`releases/desktop/4.0.0/<sha256>/<filename>` in the existing release bucket.
+`releases/desktop/<version>/<sha256>/<filename>` in the existing release bucket.
 Before publishing another preview, verify the installer, upload it
 under a new version and hash, and update the exact path, size and digest in
 `worker/src/commerce.ts` and its tests. Compare the public download with the
